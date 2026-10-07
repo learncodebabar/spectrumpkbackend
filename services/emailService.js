@@ -10,16 +10,19 @@ console.log('📧 Email Configuration:');
 console.log(`   EMAIL_USER: ${process.env.EMAIL_USER || '❌ Missing'}`);
 console.log(`   EMAIL_PASS: ${process.env.EMAIL_PASS ? '✅ Loaded' : '❌ Missing'}`);
 
-const EMAIL_USER = process.env.EMAIL_USER || 'techrosoft.academy@gmail.com';
-const EMAIL_PASS = process.env.EMAIL_PASS || 'nlqx jqis yrtr hloy';
+const EMAIL_USER = process.env.EMAIL_USER || 'no-reply@spectrumpk.com';
+const EMAIL_PASS = process.env.EMAIL_PASS || 'SpectrumTest2026';
+
+const BRAND_NAME = 'Spectrum PK';
+const FRONTEND_URL = process.env.FRONTEND_URL || 'http://localhost:5173';
 
 // ============================================
-// TRANSPORTER  ⭐ (تبدیل شدہ)
+// TRANSPORTER
 // ============================================
 const transporter = nodemailer.createTransport({
-    host: 'smtp.gmail.com',
-    port: 465,              // ⭐ 587 سے 465
-    secure: true,           // ⭐ false سے true
+    host: 'mail.spectrumpk.com',
+    port: 587,
+    secure: false,
     auth: {
         user: EMAIL_USER,
         pass: EMAIL_PASS
@@ -28,7 +31,7 @@ const transporter = nodemailer.createTransport({
     tls: {
         rejectUnauthorized: false
     },
-    connectionTimeout: 60000,   // ⭐ 30s سے 60s
+    connectionTimeout: 60000,
     greetingTimeout: 60000,
     socketTimeout: 60000
 });
@@ -80,21 +83,21 @@ export const sendOTPEmail = async (email, otp, type) => {
         console.log(`📧 Sending OTP to: ${email}`);
         console.log(`🔑 OTP: ${otp}`);
 
-        let subject = '🔐 Verification Code - Solreshapip';
+        let subject = `🔐 Verification Code - ${BRAND_NAME}`;
         let title = 'Verification Code';
         let description = 'Please use the verification code below to complete your verification.';
         let headerColor = 'linear-gradient(135deg, #2563eb, #1d4ed8)';
 
         if (type === 'signup') {
-            subject = '🔐 Verify Your Admin Account - Solreshapip';
+            subject = `🔐 Verify Your Admin Account - ${BRAND_NAME}`;
             title = 'Admin Account Verification';
             description = 'Thank you for signing up! Please use the verification code below to complete your registration.';
         } else if (type === 'signin') {
-            subject = '🔐 Login Verification Code - Solreshapip';
+            subject = `🔐 Login Verification Code - ${BRAND_NAME}`;
             title = 'Login Verification';
             description = 'Please use the verification code below to login to your account.';
         } else if (type === 'agent_signup') {
-            subject = '🔐 Verify Your Agent Account - Solreshapip';
+            subject = `🔐 Verify Your Agent Account - ${BRAND_NAME}`;
             title = 'Agent Account Verification';
             description = 'Thank you for registering as an agent! Please use the verification code below to complete your registration.';
         }
@@ -111,7 +114,7 @@ export const sendOTPEmail = async (email, otp, type) => {
                 <div class="container">
                     <div class="card">
                         <div class="header" style="background: ${headerColor};">
-                            <h1>🔐 Solreshapip</h1>
+                            <h1>🔐 ${BRAND_NAME}</h1>
                             <p>${title}</p>
                         </div>
                         <div class="content">
@@ -123,7 +126,7 @@ export const sendOTPEmail = async (email, otp, type) => {
                             <p class="expiry">⏰ This code will expire in <strong>2 minutes</strong></p>
                             <hr />
                             <p class="footer">If you didn't request this, please ignore this email.</p>
-                            <p class="footer-small">This is an automated message from <strong>Solreshapip</strong>.</p>
+                            <p class="footer-small">This is an automated message from <strong>${BRAND_NAME}</strong>.</p>
                         </div>
                     </div>
                 </div>
@@ -132,7 +135,7 @@ export const sendOTPEmail = async (email, otp, type) => {
         `;
 
         const mailOptions = {
-            from: `"Solreshapip" <${EMAIL_USER}>`,
+            from: `"${BRAND_NAME}" <${EMAIL_USER}>`,
             to: email,
             subject: subject,
             html: html
@@ -156,7 +159,7 @@ export const sendApprovalEmail = async (email, name) => {
     try {
         console.log(`📧 Sending approval email to: ${email}`);
 
-        const subject = '🎉 Congratulations! Your Agent Account is Approved - Solreshapip';
+        const subject = `🎉 Congratulations! Your Agent Account is Approved - ${BRAND_NAME}`;
 
         const html = `
             <!DOCTYPE html>
@@ -176,7 +179,7 @@ export const sendApprovalEmail = async (email, name) => {
                         <div class="content">
                             <h2>Hello ${name},</h2>
                             <p>Great news! We are pleased to inform you that your agent account has been <strong style="color: #48bb78;">approved</strong> by our admin team.</p>
-                            
+
                             <div style="background: #f0fff4; border-left: 4px solid #48bb78; padding: 20px; border-radius: 8px; margin: 20px 0;">
                                 <p style="margin: 0; color: #22543d; font-size: 16px;">
                                     <strong>✅ You are now verified and available on our website!</strong>
@@ -192,14 +195,14 @@ export const sendApprovalEmail = async (email, name) => {
                             </ul>
 
                             <div style="text-align: center; margin: 30px 0;">
-                                <a href="http://localhost:3000/agent/login" class="button">Login to Your Account</a>
+                                <a href="${FRONTEND_URL}/agent/login" class="button">Login to Your Account</a>
                             </div>
 
                             <p>Welcome aboard! We're excited to have you as part of our team.</p>
-                            
+
                             <hr />
                             <p class="footer">If you have any questions, feel free to contact our support team.</p>
-                            <p class="footer-small">This is an automated message from <strong>Solreshapip</strong>.</p>
+                            <p class="footer-small">This is an automated message from <strong>${BRAND_NAME}</strong>.</p>
                         </div>
                     </div>
                 </div>
@@ -208,7 +211,7 @@ export const sendApprovalEmail = async (email, name) => {
         `;
 
         const mailOptions = {
-            from: `"Solreshapip" <${EMAIL_USER}>`,
+            from: `"${BRAND_NAME}" <${EMAIL_USER}>`,
             to: email,
             subject: subject,
             html: html
@@ -232,7 +235,7 @@ export const sendRejectionEmail = async (email, name, reason) => {
     try {
         console.log(`📧 Sending rejection email to: ${email}`);
 
-        const subject = '📋 Update on Your Agent Application - Solreshapip';
+        const subject = `📋 Update on Your Agent Application - ${BRAND_NAME}`;
 
         const html = `
             <!DOCTYPE html>
@@ -252,7 +255,7 @@ export const sendRejectionEmail = async (email, name, reason) => {
                         <div class="content">
                             <h2>Hello ${name},</h2>
                             <p>Thank you for your interest in becoming an agent with us. After careful review of your application, we regret to inform you that we are unable to approve it at this time.</p>
-                            
+
                             <div class="reason-box">
                                 <strong>📝 Reason for Rejection:</strong>
                                 <p style="margin: 8px 0 0 0; color: #4a5568; font-size: 15px;">${reason}</p>
@@ -267,10 +270,10 @@ export const sendRejectionEmail = async (email, name, reason) => {
                             </ul>
 
                             <p>If you believe this is a mistake or have any questions, please don't hesitate to contact our support team.</p>
-                            
+
                             <hr />
                             <p class="footer">We appreciate your interest and wish you the best.</p>
-                            <p class="footer-small">This is an automated message from <strong>Solreshapip</strong>.</p>
+                            <p class="footer-small">This is an automated message from <strong>${BRAND_NAME}</strong>.</p>
                         </div>
                     </div>
                 </div>
@@ -279,7 +282,7 @@ export const sendRejectionEmail = async (email, name, reason) => {
         `;
 
         const mailOptions = {
-            from: `"Solreshapip" <${EMAIL_USER}>`,
+            from: `"${BRAND_NAME}" <${EMAIL_USER}>`,
             to: email,
             subject: subject,
             html: html
@@ -303,7 +306,7 @@ export const sendPendingEmail = async (email, name) => {
     try {
         console.log(`📧 Sending pending email to: ${email}`);
 
-        const subject = '⏳ Your Agent Application is Under Review - Solreshapip';
+        const subject = `⏳ Your Agent Application is Under Review - ${BRAND_NAME}`;
 
         const html = `
             <!DOCTYPE html>
@@ -323,7 +326,7 @@ export const sendPendingEmail = async (email, name) => {
                         <div class="content">
                             <h2>Hello ${name},</h2>
                             <p>Thank you for registering as an agent with us! Your application status is currently <strong style="color: #dd6b20;">Pending</strong>.</p>
-                            
+
                             <div style="background: #fffaf0; border-left: 4px solid #ed8936; padding: 20px; border-radius: 8px; margin: 20px 0;">
                                 <p style="margin: 0; color: #c05621; font-size: 16px;">
                                     <strong>⏳ Your application is being reviewed by our team.</strong>
@@ -341,10 +344,10 @@ export const sendPendingEmail = async (email, name) => {
                             </ul>
 
                             <p>We appreciate your patience during this process. If you have any questions in the meantime, feel free to contact us.</p>
-                            
+
                             <hr />
                             <p class="footer">Thank you for your patience!</p>
-                            <p class="footer-small">This is an automated message from <strong>Solreshapip</strong>.</p>
+                            <p class="footer-small">This is an automated message from <strong>${BRAND_NAME}</strong>.</p>
                         </div>
                     </div>
                 </div>
@@ -353,7 +356,7 @@ export const sendPendingEmail = async (email, name) => {
         `;
 
         const mailOptions = {
-            from: `"Solreshapip" <${EMAIL_USER}>`,
+            from: `"${BRAND_NAME}" <${EMAIL_USER}>`,
             to: email,
             subject: subject,
             html: html
@@ -366,6 +369,80 @@ export const sendPendingEmail = async (email, name) => {
 
     } catch (error) {
         console.error('❌ Pending email error:', error.message);
+        return false;
+    }
+};
+// ============================================
+// 5. SEND PASSWORD RESET OTP EMAIL
+// ============================================
+export const sendPasswordResetOTPEmail = async (email, otp, name) => {
+    try {
+        if (!EMAIL_USER || !EMAIL_PASS) {
+            console.error('❌ Email credentials missing');
+            console.log('📧 Reset OTP (testing):', otp);
+            return false;
+        }
+
+        console.log(`📧 Sending Password Reset OTP to: ${email}`);
+        console.log(`🔑 OTP: ${otp}`);
+
+        const subject = `🔐 Password Reset Code - ${BRAND_NAME}`;
+        const title = 'Password Reset Request';
+        const description = `Hello ${name || 'Admin'}, we received a request to reset your password. Use the code below to proceed.`;
+
+        const html = `
+            <!DOCTYPE html>
+            <html>
+            <head>
+                <meta charset="UTF-8">
+                <meta name="viewport" content="width=device-width, initial-scale=1.0">
+                <style>${emailStyles}</style>
+            </head>
+            <body>
+                <div class="container">
+                    <div class="card">
+                        <div class="header" style="background: linear-gradient(135deg, #dc2626, #b91c1c);">
+                            <h1>🔐 ${BRAND_NAME}</h1>
+                            <p>${title}</p>
+                        </div>
+                        <div class="content">
+                            <h2>${title}</h2>
+                            <p>${description}</p>
+                            <div class="otp-box">
+                                <h1>${otp}</h1>
+                            </div>
+                            <p class="expiry">⏰ This code will expire in <strong>10 minutes</strong></p>
+                            <hr />
+                            <div class="reason-box">
+                                <strong>⚠️ Security Notice:</strong>
+                                <p style="margin: 8px 0 0 0; color: #4a5568; font-size: 14px;">
+                                    If you didn't request this, please ignore this email. 
+                                    Your password will remain unchanged.
+                                </p>
+                            </div>
+                            <p class="footer">Never share this code with anyone.</p>
+                            <p class="footer-small">This is an automated message from <strong>${BRAND_NAME}</strong>.</p>
+                        </div>
+                    </div>
+                </div>
+            </body>
+            </html>
+        `;
+
+        const mailOptions = {
+            from: `"${BRAND_NAME}" <${EMAIL_USER}>`,
+            to: email,
+            subject: subject,
+            html: html
+        };
+
+        const info = await transporter.sendMail(mailOptions);
+        console.log(`✅ Password reset OTP sent to ${email}`);
+        console.log(`📧 Message ID: ${info.messageId}`);
+        return true;
+
+    } catch (error) {
+        console.error('❌ Password reset OTP error:', error.message);
         return false;
     }
 };

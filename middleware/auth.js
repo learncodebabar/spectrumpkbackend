@@ -1,49 +1,72 @@
+// backend/middleware/auth.js
 import jwt from "jsonwebtoken";
 import Admin from "../models/Admin.js";
 import Agent from "../models/Agent.js";
+import SubUser from "../models/SubUser.js";
 
 // ============================================
-// 1. ADMIN AUTHENTICATION MIDDLEWARE
+// 1. ADMIN + SUB-USER AUTHENTICATION MIDDLEWARE
 // ============================================
 export const protect = async (req, res, next) => {
     let token;
 
-    // Check if token exists in headers
     if (req.headers.authorization && req.headers.authorization.startsWith('Bearer')) {
         try {
-            // Get token from header
             token = req.headers.authorization.split(' ')[1];
-            
-            // Verify token
+
             const decoded = jwt.verify(
-                token, 
+                token,
                 process.env.JWT_SECRET || "your_jwt_secret_key_here"
             );
-            
-            // Get admin from database (excluding password)
-            const admin = await Admin.findById(decoded.id).select('-password -otp -otpExpiry');
-            
+
+            // ⭐ Try ADMIN first
+            let admin = await Admin.findById(decoded.id)
+                .select('-password -otp -otpExpiry');
+
+            // ⭐ If not found, try SUB-USER
+            if (!admin) {
+                const subUser = await SubUser.findById(decoded.id).select('-password');
+
+                if (subUser) {
+                    admin = {
+                        _id: subUser._id,
+                        id: subUser._id,
+                        name: subUser.name,
+                        email: subUser.email,
+                        role: 'sub_admin',
+                        permissions: subUser.permissions || [],
+                        isActive: subUser.isActive
+                    };
+                }
+            }
+
             if (!admin) {
                 return res.status(401).json({
                     success: false,
-                    message: 'Admin not found'
+                    message: 'User not found'
                 });
             }
-            
-            // Attach admin to request
+
+            if (admin.isActive === false) {
+                return res.status(401).json({
+                    success: false,
+                    message: 'Account is deactivated'
+                });
+            }
+
             req.admin = admin;
             next();
-            
+
         } catch (error) {
-            console.error('❌ Admin Auth Error:', error);
-            
+            console.error('❌ Auth Error:', error);
+
             if (error.name === 'TokenExpiredError') {
                 return res.status(401).json({
                     success: false,
                     message: 'Token expired. Please login again.'
                 });
             }
-            
+
             return res.status(401).json({
                 success: false,
                 message: 'Not authorized, token failed'
@@ -65,59 +88,52 @@ export const protect = async (req, res, next) => {
 export const protectAgent = async (req, res, next) => {
     let token;
 
-    // Check if token exists in headers
     if (req.headers.authorization && req.headers.authorization.startsWith('Bearer')) {
         try {
-            // Get token from header
             token = req.headers.authorization.split(' ')[1];
-            
-            // Verify token
+
             const decoded = jwt.verify(
-                token, 
+                token,
                 process.env.JWT_SECRET || "your_jwt_secret_key_here"
             );
-            
-            // Get agent from database (excluding password)
+
             const agent = await Agent.findById(decoded.id)
                 .select('-password -otp -otpExpiry -resetToken -resetTokenExpiry');
-            
+
             if (!agent) {
                 return res.status(401).json({
                     success: false,
                     message: 'Agent not found'
                 });
             }
-            
-            // Check if agent is active
+
             if (!agent.isActive) {
                 return res.status(401).json({
                     success: false,
                     message: 'Account is deactivated. Please contact support.'
                 });
             }
-            
-            // Check if agent is verified
+
             if (!agent.isVerified) {
                 return res.status(401).json({
                     success: false,
                     message: 'Account not verified. Please verify your email first.'
                 });
             }
-            
-            // Attach agent to request
+
             req.agent = agent;
             next();
-            
+
         } catch (error) {
             console.error('❌ Agent Auth Error:', error);
-            
+
             if (error.name === 'TokenExpiredError') {
                 return res.status(401).json({
                     success: false,
                     message: 'Token expired. Please login again.'
                 });
             }
-            
+
             return res.status(401).json({
                 success: false,
                 message: 'Not authorized, token failed'
@@ -134,12 +150,11 @@ export const protectAgent = async (req, res, next) => {
 };
 
 // ============================================
-// 3. AUTHENTICATE TOKEN (Original)
+// 3. AUTHENTICATE TOKEN
 // ============================================
 export const authenticateToken = (req, res, next) => {
-    // Get token from header
     const authHeader = req.headers['authorization'];
-    const token = authHeader && authHeader.split(' ')[1]; // Bearer TOKEN
+    const token = authHeader && authHeader.split(' ')[1];
 
     if (!token) {
         return res.status(401).json({
@@ -149,13 +164,10 @@ export const authenticateToken = (req, res, next) => {
     }
 
     try {
-        // Verify token
         const decoded = jwt.verify(
             token,
             process.env.JWT_SECRET || "your_jwt_secret_key_here"
         );
-        
-        // Attach admin info to request
         req.admin = decoded;
         next();
     } catch (error) {
@@ -201,11 +213,11 @@ export const isAdmin = (req, res, next) => {
 };
 
 // ============================================
-// 6. OPTIONAL: CHECK OWNER OR ADMIN
+// 6. CHECK OWNER OR ADMIN
 // ============================================
 export const isOwnerOrAdmin = (req, res, next) => {
     const userId = req.params.id || req.body.userId;
-    
+
     if (req.admin && (req.admin.role === 'super_admin' || req.admin.role === 'admin')) {
         next();
     } else if (req.admin && req.admin.id === userId) {
@@ -219,7 +231,7 @@ export const isOwnerOrAdmin = (req, res, next) => {
 };
 
 // ============================================
-// 7. OPTIONAL: CHECK AGENT OR ADMIN
+// 7. CHECK AGENT OR ADMIN
 // ============================================
 export const isAgentOrAdmin = (req, res, next) => {
     if (req.agent || (req.admin && (req.admin.role === 'admin' || req.admin.role === 'super_admin'))) {
@@ -233,40 +245,40 @@ export const isAgentOrAdmin = (req, res, next) => {
 };
 
 // ============================================
-// 8. OPTIONAL: MULTI-ROLE AUTH
+// 8. MULTI-ROLE AUTH
 // ============================================
-export const authenticate = (req, res, next) => {
+export const authenticate = async (req, res, next) => {
     let token;
 
     if (req.headers.authorization && req.headers.authorization.startsWith('Bearer')) {
         try {
             token = req.headers.authorization.split(' ')[1];
             const decoded = jwt.verify(
-                token, 
+                token,
                 process.env.JWT_SECRET || "your_jwt_secret_key_here"
             );
-            
+
             // Check if user is admin
-            const admin = Admin.findById(decoded.id);
+            const admin = await Admin.findById(decoded.id);
             if (admin) {
-                req.admin = decoded;
+                req.admin = admin;
                 req.userType = 'admin';
                 return next();
             }
-            
+
             // Check if user is agent
-            const agent = Agent.findById(decoded.id);
+            const agent = await Agent.findById(decoded.id);
             if (agent) {
-                req.agent = decoded;
+                req.agent = agent;
                 req.userType = 'agent';
                 return next();
             }
-            
+
             return res.status(401).json({
                 success: false,
                 message: 'User not found'
             });
-            
+
         } catch (error) {
             console.error('❌ Auth Error:', error);
             return res.status(401).json({

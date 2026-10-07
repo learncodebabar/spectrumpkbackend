@@ -173,7 +173,7 @@ const agentSchema = new mongoose.Schema({
     },
     country: {
         type: String,
-        default: 'India'
+        default: 'Pakistan'
     },
 
     // ============================================

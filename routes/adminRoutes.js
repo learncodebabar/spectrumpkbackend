@@ -13,6 +13,7 @@ import {
     deleteAdmin,
     changePassword,
     forgotPassword,
+    verifyResetOTP,
     resetPassword
 } from '../controllers/adminController.js';
 
@@ -55,8 +56,11 @@ router.post('/verify-signup', verifySignUpOTP);
 router.post('/resend-otp', resendOTP);
 router.post('/signin', signIn);
 router.post('/verify-login-otp', verifyLoginOTP);
-router.post('/forgot-password', forgotPassword);
-router.post('/reset-password/:token', resetPassword);
+
+// ⭐ FORGOT PASSWORD — OTP-based 3-step flow
+router.post('/forgot-password', forgotPassword);        // Step 1: Send OTP
+router.post('/verify-reset-otp', verifyResetOTP);       // Step 2: Verify OTP
+router.post('/reset-password', resetPassword);          // Step 3: Set new password
 
 // ============================================
 // ⭐ SPECIFIC ROUTES (PEHLE)

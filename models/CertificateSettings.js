@@ -2,9 +2,6 @@
 import mongoose from "mongoose";
 
 const certificateSettingsSchema = new mongoose.Schema({
-    // ============================================
-    // ORGANIZATION / LOGO
-    // ============================================
     orgName: {
         type: String,
         default: 'Agent Portal'
@@ -16,7 +13,7 @@ const certificateSettingsSchema = new mongoose.Schema({
 
     // Logo — upload OR url
     logo: {
-        type: String,               // /uploads/cert/logo.png
+        type: String,
         default: ''
     },
     logoPublicId: {
@@ -24,7 +21,7 @@ const certificateSettingsSchema = new mongoose.Schema({
         default: ''
     },
     logoUrl: {
-        type: String,               // https://...
+        type: String,
         default: ''
     },
     logoSource: {
@@ -33,9 +30,7 @@ const certificateSettingsSchema = new mongoose.Schema({
         default: 'none'
     },
 
-    // ============================================
-    // CERTIFICATE TEXT
-    // ============================================
+    // Certificate text
     certificateTitle: {
         type: String,
         default: 'Certificate of Representation'
@@ -49,17 +44,13 @@ const certificateSettingsSchema = new mongoose.Schema({
         default: 'is hereby appointed as a Verified Education Agent of the Agent Portal network. This individual is authorized to represent the organization and assist students in their educational journey.'
     },
 
-    // ============================================
-    // VALIDITY
-    // ============================================
+    // Validity
     validityYears: {
         type: Number,
         default: 1
     },
 
-    // ============================================
-    // SEAL
-    // ============================================
+    // Seal
     sealText: {
         type: String,
         default: 'OFFICIAL'
@@ -70,12 +61,10 @@ const certificateSettingsSchema = new mongoose.Schema({
     },
     sealColor: {
         type: String,
-        default: '#b83a52'          // maroon
+        default: '#b83a52'
     },
 
-    // ============================================
-    // SIGNATURE
-    // ============================================
+    // Signature
     signatoryName: {
         type: String,
         default: 'Authorized Signatory'
@@ -85,30 +74,24 @@ const certificateSettingsSchema = new mongoose.Schema({
         default: 'Agent Portal'
     },
     signatureImage: {
-        type: String,               // admin uploaded signature (optional)
+        type: String,
         default: ''
     },
 
-    // ============================================
-    // FOOTER
-    // ============================================
+    // Footer
     footerNote: {
         type: String,
         default: ''
     },
 
-    // ============================================
-    // BORDER THEME
-    // ============================================
+    // Border theme
     borderTheme: {
         type: String,
         enum: ['navy-gold', 'blue-scallop', 'classic-green', 'modern-purple'],
         default: 'navy-gold'
     },
 
-    // ============================================
-    // STATUS
-    // ============================================
+    // Status
     isActive: {
         type: Boolean,
         default: true

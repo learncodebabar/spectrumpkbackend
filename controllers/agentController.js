@@ -1,11 +1,13 @@
+// backend/controllers/agentController.js
 import Agent from "../models/Agent.js";
 import AgentOTPStore from "../models/AgentOTPStore.js";
 import Admin from "../models/Admin.js";
 import jwt from "jsonwebtoken";
 import { generateOTP, isOTPExpired } from "../utils/otpGenerator.js";
-import { 
-    sendOTPEmail, 
-    sendApprovalEmail, 
+import {
+    sendOTPEmail,
+    sendPasswordResetOTPEmail,
+    sendApprovalEmail,
     sendRejectionEmail,
     sendPendingEmail
 } from "../services/emailService.js";
@@ -17,8 +19,13 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 // ============================================
-// ✅ HELPER: Extract ID file info (upload | url)
+// ✅ HELPER: Parse boolean
 // ============================================
+const parseBool = (val) => {
+    if (val === true || val === 'true' || val === '1' || val === 1) return true;
+    return false;
+};
+
 // ============================================
 // ✅ HELPER: Extract ID file info (upload | url)
 // ============================================
@@ -28,13 +35,11 @@ const extractIdFileInfo = (req) => {
     let idFileUrl = req.body.idFileUrl || '';
     let idFileSource = 'none';
 
-    // Ensure upload directory exists
     const uploadDir = path.join(__dirname, '../uploads/agents');
     if (!fs.existsSync(uploadDir)) {
         fs.mkdirSync(uploadDir, { recursive: true });
     }
 
-    // Priority 1: req.file (single upload)
     if (req.file) {
         const fileName = `agent_${Date.now()}_${req.file.originalname}`;
         const filePath = path.join(uploadDir, fileName);
@@ -44,12 +49,8 @@ const extractIdFileInfo = (req) => {
         idFilePublicId = fileName;
         idFileSource = 'upload';
         idFileUrl = '';
-    }
-    // Priority 2: req.files.idFile (multiple fields upload)
-    else if (req.files && req.files.idFile && req.files.idFile[0]) {
+    } else if (req.files && req.files.idFile && req.files.idFile[0]) {
         const file = req.files.idFile[0];
-
-        // ⭐ Memory storage — file save manually
         const fileName = `id_${Date.now()}_${file.originalname}`;
         const filePath = path.join(uploadDir, fileName);
         fs.writeFileSync(filePath, file.buffer);
@@ -58,9 +59,7 @@ const extractIdFileInfo = (req) => {
         idFilePublicId = fileName;
         idFileSource = 'upload';
         idFileUrl = '';
-    }
-    // Priority 3: URL provided
-    else if (idFileUrl && idFileUrl.trim()) {
+    } else if (idFileUrl && idFileUrl.trim()) {
         idFileSource = 'url';
     }
 
@@ -71,314 +70,43 @@ const extractIdFileInfo = (req) => {
         idFileSource
     };
 };
-// ============================================
-// 16. REQUEST CERTIFICATE RENEWAL (Agent)
-// ============================================
-export const requestRenewal = async (req, res) => {
-    try {
-        const agent = await Agent.findById(req.agent.id);
 
-        if (!agent) {
-            return res.status(404).json({ success: false, message: "Agent not found" });
-        }
-
-        if (agent.approvalStatus !== 'approved') {
-            return res.status(403).json({
-                success: false,
-                message: "Only approved agents can request renewal"
-            });
-        }
-
-        // ⭐ Check: 30 days before expiry OR expired
-        const now = new Date();
-        const validTo = agent.certificateValidTo || agent.approvedAt;
-
-        if (!validTo) {
-            return res.status(400).json({ success: false, message: "No certificate validity found" });
-        }
-
-        const daysUntilExpiry = Math.ceil((new Date(validTo) - now) / (1000 * 60 * 60 * 24));
-
-        // Allow renewal if: expired OR within 30 days of expiry
-        if (daysUntilExpiry > 30) {
-            return res.status(400).json({
-                success: false,
-                message: `Renewal available only within 30 days of expiry. Days remaining: ${daysUntilExpiry}`,
-                daysUntilExpiry
-            });
-        }
-
-        // Check if already pending
-        if (agent.renewalRequest?.status === 'pending') {
-            return res.status(400).json({
-                success: false,
-                message: "You already have a pending renewal request"
-            });
-        }
-
-        agent.renewalRequest = {
-            status: 'pending',
-            requestedAt: new Date(),
-            reviewedAt: null,
-            reviewedBy: null,
-            rejectionReason: '',
-            notes: req.body.notes || ''
-        };
-
-        await agent.save();
-
-        res.json({
-            success: true,
-            message: "Renewal request submitted successfully. Please wait for admin approval.",
-            renewalRequest: agent.renewalRequest
-        });
-
-    } catch (error) {
-        console.error("❌ Request Renewal Error:", error);
-        res.status(500).json({ success: false, message: error.message });
-    }
-};
-
-// ============================================
-// 17. GET ALL RENEWAL REQUESTS (Admin)
-// ============================================
-export const getRenewalRequests = async (req, res) => {
-    try {
-        const { status = 'pending' } = req.query;
-
-        const filter = { 'renewalRequest.status': status };
-
-        const agents = await Agent.find(filter)
-            .select('name email phone jobTitle company certificateValidFrom certificateValidTo renewalRequest approvalStatus profileImage profileImageUrl createdAt approvedAt')
-            .sort({ 'renewalRequest.requestedAt': -1 });
-
-        res.json({
-            success: true,
-            count: agents.length,
-            requests: agents
-        });
-
-    } catch (error) {
-        console.error("❌ Get Renewal Requests Error:", error);
-        res.status(500).json({ success: false, message: error.message });
-    }
-};
-
-// ============================================
-// 18. APPROVE RENEWAL (Admin) — auto-renew
-// ============================================
-export const approveRenewal = async (req, res) => {
-    try {
-        const { id } = req.params;
-        const adminId = req.admin.id;
-        const { validityYears = 1, notes = '' } = req.body;
-
-        const agent = await Agent.findById(id);
-        if (!agent) {
-            return res.status(404).json({ success: false, message: "Agent not found" });
-        }
-
-        if (agent.renewalRequest?.status !== 'pending') {
-            return res.status(400).json({
-                success: false,
-                message: "No pending renewal request for this agent"
-            });
-        }
-
-        const now = new Date();
-        const newValidTo = new Date(now);
-        newValidTo.setFullYear(newValidTo.getFullYear() + Number(validityYears));
-
-        // ⭐ Auto-renew: naya validity period set karo
-        agent.certificateValidFrom = now;
-        agent.certificateValidTo = newValidTo;
-
-        agent.renewalRequest = {
-            status: 'approved',
-            requestedAt: agent.renewalRequest?.requestedAt,
-            reviewedAt: now,
-            reviewedBy: adminId,
-            rejectionReason: '',
-            notes: notes || ''
-        };
-
-        await agent.save();
-
-        // Send email (optional)
-        try {
-            const { sendApprovalEmail } = await import('../services/emailService.js');
-            await sendApprovalEmail(agent.email, agent.name);
-        } catch (e) {
-            console.error('Email error:', e.message);
-        }
-
-        res.json({
-            success: true,
-            message: `Certificate renewed successfully! New expiry: ${newValidTo.toLocaleDateString()}`,
-            agent: {
-                id: agent._id,
-                name: agent.name,
-                email: agent.email,
-                certificateValidFrom: agent.certificateValidFrom,
-                certificateValidTo: agent.certificateValidTo
-            }
-        });
-
-    } catch (error) {
-        console.error("❌ Approve Renewal Error:", error);
-        res.status(500).json({ success: false, message: error.message });
-    }
-};
-
-// ============================================
-// 19. REJECT RENEWAL (Admin)
-// ============================================
-export const rejectRenewal = async (req, res) => {
-    try {
-        const { id } = req.params;
-        const { reason } = req.body;
-        const adminId = req.admin.id;
-
-        if (!reason) {
-            return res.status(400).json({ success: false, message: "Rejection reason required" });
-        }
-
-        const agent = await Agent.findById(id);
-        if (!agent) {
-            return res.status(404).json({ success: false, message: "Agent not found" });
-        }
-
-        if (agent.renewalRequest?.status !== 'pending') {
-            return res.status(400).json({ success: false, message: "No pending renewal request" });
-        }
-
-        agent.renewalRequest = {
-            status: 'rejected',
-            requestedAt: agent.renewalRequest?.requestedAt,
-            reviewedAt: new Date(),
-            reviewedBy: adminId,
-            rejectionReason: reason,
-            notes: ''
-        };
-
-        await agent.save();
-
-        res.json({
-            success: true,
-            message: "Renewal request rejected",
-            agent: { id: agent._id, name: agent.name, email: agent.email }
-        });
-
-    } catch (error) {
-        console.error("❌ Reject Renewal Error:", error);
-        res.status(500).json({ success: false, message: error.message });
-    }
-};
-// ============================================
-// ✅ HELPER: Extract signature file (optional)
-// ============================================
 // ============================================
 // ✅ HELPER: Extract signature file (optional)
 // ============================================
 const extractSignatureInfo = (req) => {
     let signature = '';
     let signaturePublicId = '';
+    let signatureUrl = req.body.signatureUrl || '';
+    let signatureSource = 'none';
 
-    // Priority 1: Uploaded signature file
+    const uploadDir = path.join(__dirname, '../uploads/agents');
+    if (!fs.existsSync(uploadDir)) {
+        fs.mkdirSync(uploadDir, { recursive: true });
+    }
+
     if (req.files && req.files.signature && req.files.signature[0]) {
         const file = req.files.signature[0];
-
-        // ⭐ Memory storage — file save karo manually
-        const uploadDir = path.join(__dirname, '../uploads/agents');
-        if (!fs.existsSync(uploadDir)) {
-            fs.mkdirSync(uploadDir, { recursive: true });
-        }
-
         const fileName = `sig_${Date.now()}_${file.originalname}`;
         const filePath = path.join(uploadDir, fileName);
         fs.writeFileSync(filePath, file.buffer);
 
         signature = `/uploads/agents/${fileName}`;
         signaturePublicId = fileName;
+        signatureSource = 'upload';
+        signatureUrl = '';
+    } else if (signatureUrl && signatureUrl.trim()) {
+        signatureSource = 'url';
     }
 
-    return { signature, signaturePublicId };
+    return {
+        signature,
+        signaturePublicId,
+        signatureUrl: signatureUrl.trim(),
+        signatureSource
+    };
 };
-// ============================================
-// 15. GET AGENT CERTIFICATE DATA
-// ============================================
-export const getCertificate = async (req, res) => {
-    try {
-        const agent = await Agent.findById(req.agent.id)
-            .select("-password -otp -otpExpiry -resetToken -resetTokenExpiry");
 
-        if (!agent) {
-            return res.status(404).json({
-                success: false,
-                message: "Agent not found"
-            });
-        }
-
-        // ✅ Sirf approved agents ko certificate milega
-        if (agent.approvalStatus !== 'approved') {
-            return res.status(403).json({
-                success: false,
-                message: `Certificate only available for approved agents. Your status: ${agent.approvalStatus}`,
-                status: agent.approvalStatus
-            });
-        }
-
-        // ✅ Unique Certificate ID generate karo (stable — same agent ke liye same ID)
-        const certYear = new Date(agent.approvedAt || agent.createdAt).getFullYear();
-        const shortId = agent._id.toString().slice(-6).toUpperCase();
-        const certificateId = `AGT-${certYear}-${shortId}`;
-
-        // ✅ Verification URL (QR code ke liye)
-        const verificationUrl = `${process.env.FRONTEND_URL || 'http://localhost:5173'}/verify-agent/${agent._id}`;
-
-        res.json({
-            success: true,
-            certificate: {
-                certificateId,
-                issuedAt: agent.approvedAt || agent.createdAt,
-                verificationUrl,
-
-                // Agent Info
-                agent: {
-                    id: agent._id,
-                    name: agent.name,
-                    email: agent.email,
-                    phone: agent.phone,
-                    jobTitle: agent.jobTitle,
-                    company: agent.company,
-                    specialization: agent.specialization,
-                    experience: agent.experience,
-                    education: agent.education,
-                    city: agent.city,
-                    state: agent.state,
-                    country: agent.country,
-                    bio: agent.bio,
-                    languages: agent.languages,
-                    skills: agent.skills,
-                    profileImage: agent.profileImageDisplayUrl || '',
-                    signature: agent.signatureDisplayUrl || '',
-                    joinedAt: agent.createdAt,
-                    approvedAt: agent.approvedAt,
-                    idType: agent.idType,
-                    idNumber: agent.idNumber ? `****${agent.idNumber.slice(-4)}` : '', // masked
-                }
-            }
-        });
-
-    } catch (error) {
-        console.error("❌ Get Certificate Error:", error);
-        res.status(500).json({
-            success: false,
-            message: "Error fetching certificate",
-            error: error.message
-        });
-    }
-};
 // ============================================
 // 1. AGENT SIGN UP
 // ============================================
@@ -401,13 +129,12 @@ export const signUp = async (req, res) => {
         console.log("👤 Name:", name);
         console.log("📱 Phone:", phone);
         console.log("🔗 ID URL:", req.body.idFileUrl || 'none');
-        console.log("📎 ID File:", req.file ? 'uploaded' : 'none');
+        console.log("📎 ID File:", req.files?.idFile ? 'uploaded' : 'none');
         console.log("✍️ Signature:", req.files?.signature ? 'uploaded' : 'none');
         console.log("✅ Agree Terms:", agreeTerms);
         console.log("✅ Has Read Terms:", hasReadTerms);
         console.log("=========================================");
 
-        // ===== VALIDATION =====
         if (!name || !email || !phone || !password || !confirmPassword) {
             return res.status(400).json({
                 success: false,
@@ -437,7 +164,6 @@ export const signUp = async (req, res) => {
             });
         }
 
-        // ✅ 11-digit phone validation
         if (!/^[0-9]{11}$/.test(phone)) {
             return res.status(400).json({
                 success: false,
@@ -445,23 +171,21 @@ export const signUp = async (req, res) => {
             });
         }
 
-        // ⭐ Terms validation (Lازمی)
-        if (!agreeTerms || agreeTerms === 'false') {
+        if (!parseBool(agreeTerms)) {
             return res.status(400).json({
                 success: false,
                 message: "You must agree to the Terms and Conditions"
             });
         }
 
-        if (!hasReadTerms || hasReadTerms === 'false') {
+        if (!parseBool(hasReadTerms)) {
             return res.status(400).json({
                 success: false,
                 message: "You must confirm that you have read the Terms and Conditions properly"
             });
         }
 
-        // ===== CHECK IF AGENT EXISTS =====
-        const existingAgent = await Agent.findOne({ 
+        const existingAgent = await Agent.findOne({
             $or: [
                 { email: email.toLowerCase() },
                 { phone: phone }
@@ -471,22 +195,18 @@ export const signUp = async (req, res) => {
         if (existingAgent) {
             return res.status(400).json({
                 success: false,
-                message: existingAgent.email === email.toLowerCase() 
-                    ? "Email already registered" 
+                message: existingAgent.email === email.toLowerCase()
+                    ? "Email already registered"
                     : "Phone number already registered"
             });
         }
 
-        // ===== HANDLE ID FILE =====
         const { idFile, idFilePublicId, idFileUrl, idFileSource } = extractIdFileInfo(req);
+        const { signature, signaturePublicId, signatureUrl, signatureSource } = extractSignatureInfo(req);
 
-        // ===== HANDLE SIGNATURE (Optional) =====
-        const { signature, signaturePublicId } = extractSignatureInfo(req);
-
-        // ===== PARSE LANGUAGES & SKILLS =====
         let parsedLanguages = [];
         let parsedSkills = [];
-        
+
         try {
             if (languages) {
                 parsedLanguages = typeof languages === 'string' ? JSON.parse(languages) : languages;
@@ -498,11 +218,9 @@ export const signUp = async (req, res) => {
             console.log("⚠️ Parse error:", error);
         }
 
-        // ===== GENERATE OTP =====
         const otp = generateOTP();
         const otpExpiry = new Date(Date.now() + 2 * 60 * 1000);
 
-        // ===== SAVE IN AGENT OTP STORE =====
         await AgentOTPStore.findOneAndUpdate(
             { email: email.toLowerCase() },
             {
@@ -523,9 +241,11 @@ export const signUp = async (req, res) => {
 
                 signature: signature,
                 signaturePublicId: signaturePublicId,
+                signatureUrl: signatureUrl,
+                signatureSource: signatureSource,
 
-                agreeTerms: agreeTerms === 'true' || agreeTerms === true,
-                hasReadTerms: hasReadTerms === 'true' || hasReadTerms === true,
+                agreeTerms: parseBool(agreeTerms),
+                hasReadTerms: parseBool(hasReadTerms),
 
                 jobTitle: jobTitle,
                 company: company || '',
@@ -549,7 +269,6 @@ export const signUp = async (req, res) => {
         console.log("✅ Agent data saved in OTPStore");
         console.log("🔑 OTP for testing:", otp);
 
-        // ===== SEND EMAIL =====
         try {
             await sendOTPEmail(email, otp, 'agent_signup');
             console.log("✅ OTP email sent to:", email);
@@ -593,7 +312,7 @@ export const verifyOTP = async (req, res) => {
         }
 
         const tempData = await AgentOTPStore.findOne({ email: email.toLowerCase() });
-        
+
         if (!tempData) {
             return res.status(404).json({
                 success: false,
@@ -635,6 +354,8 @@ export const verifyOTP = async (req, res) => {
 
             signature: tempData.signature || '',
             signaturePublicId: tempData.signaturePublicId || '',
+            signatureUrl: tempData.signatureUrl || '',
+            signatureSource: tempData.signatureSource || 'none',
 
             agreeTerms: tempData.agreeTerms || false,
             hasReadTerms: tempData.hasReadTerms || false,
@@ -763,7 +484,7 @@ export const login = async (req, res) => {
         }
 
         const agent = await Agent.findOne({ email: email.toLowerCase() });
-        
+
         if (!agent) {
             return res.status(401).json({
                 success: false,
@@ -881,7 +602,7 @@ export const getProfile = async (req, res) => {
 };
 
 // ============================================
-// 6. UPDATE AGENT PROFILE
+// 6. UPDATE AGENT PROFILE ⭐ (FIXED — buffer save)
 // ============================================
 export const updateProfile = async (req, res) => {
     try {
@@ -906,11 +627,16 @@ export const updateProfile = async (req, res) => {
 
         allowedFields.forEach(field => {
             if (updateData[field] !== undefined) {
-                agent[field] = updateData[field];
+                if (field === 'dateOfBirth' && updateData[field]) {
+                    agent[field] = new Date(updateData[field]);
+                } else {
+                    agent[field] = updateData[field];
+                }
             }
         });
 
-        const hasIdFile = req.file || (req.files && req.files.idFile);
+        // ===== ID FILE =====
+        const hasIdFile = req.files && req.files.idFile;
         const hasIdUrl = req.body.idFileUrl !== undefined;
 
         if (hasIdFile || hasIdUrl) {
@@ -921,10 +647,21 @@ export const updateProfile = async (req, res) => {
             agent.idFileSource = idFileSource;
         }
 
+        // ===== ⭐ PROFILE IMAGE (FIXED — memory storage buffer save) =====
         if (req.files && req.files.profileImage && req.files.profileImage[0]) {
             const file = req.files.profileImage[0];
-            agent.profileImage = `/uploads/agents/${file.filename}`;
-            agent.profileImagePublicId = file.filename;
+
+            const uploadDir = path.join(__dirname, '../uploads/agents');
+            if (!fs.existsSync(uploadDir)) {
+                fs.mkdirSync(uploadDir, { recursive: true });
+            }
+
+            const fileName = `profile_${Date.now()}_${file.originalname}`;
+            const filePath = path.join(uploadDir, fileName);
+            fs.writeFileSync(filePath, file.buffer);
+
+            agent.profileImage = `/uploads/agents/${fileName}`;
+            agent.profileImagePublicId = fileName;
             agent.profileImageSource = 'upload';
             agent.profileImageUrl = '';
         } else if (req.body.profileImageUrl && req.body.profileImageUrl.trim()) {
@@ -944,6 +681,7 @@ export const updateProfile = async (req, res) => {
                 name: agent.name,
                 email: agent.email,
                 phone: agent.phone,
+                profileImage: agent.profileImageDisplayUrl || '',
                 updatedAt: agent.updatedAt
             }
         });
@@ -1034,7 +772,7 @@ export const getAllAgents = async (req, res) => {
         const approved = agents.filter(a => a.approvalStatus === 'approved');
         const rejected = agents.filter(a => a.approvalStatus === 'rejected');
 
-        console.log(`📊 Fetched ${agents.length} agents (Pending: ${pending.length}, Approved: ${approved.length}, Rejected: ${rejected.length})`);
+        console.log(`📊 Fetched ${agents.length} agents`);
 
         res.json({
             success: true,
@@ -1116,7 +854,7 @@ export const getAgentById = async (req, res) => {
 };
 
 // ============================================
-// 11. APPROVE AGENT (ADMIN)
+// 11. APPROVE AGENT (ADMIN) — with certificate validity
 // ============================================
 export const approveAgent = async (req, res) => {
     try {
@@ -1138,6 +876,13 @@ export const approveAgent = async (req, res) => {
         agent.approvedAt = new Date();
         agent.isActive = true;
         agent.rejectionReason = '';
+
+        // ⭐ Certificate validity (1 year from approval)
+        agent.certificateValidFrom = new Date();
+        const validTo = new Date();
+        validTo.setFullYear(validTo.getFullYear() + 1);
+        agent.certificateValidTo = validTo;
+
         await agent.save();
 
         let emailSent = false;
@@ -1158,7 +903,9 @@ export const approveAgent = async (req, res) => {
                 email: agent.email,
                 approvalStatus: agent.approvalStatus,
                 previousStatus: oldStatus,
-                approvedAt: agent.approvedAt
+                approvedAt: agent.approvedAt,
+                certificateValidFrom: agent.certificateValidFrom,
+                certificateValidTo: agent.certificateValidTo
             }
         });
 
@@ -1324,6 +1071,484 @@ export const deleteAgent = async (req, res) => {
         res.status(500).json({
             success: false,
             message: "Error deleting agent",
+            error: error.message
+        });
+    }
+};
+
+// ============================================
+// 15. GET AGENT CERTIFICATE DATA
+// ============================================
+export const getCertificate = async (req, res) => {
+    try {
+        const agent = await Agent.findById(req.agent.id)
+            .select("-password -otp -otpExpiry -resetToken -resetTokenExpiry");
+
+        if (!agent) {
+            return res.status(404).json({
+                success: false,
+                message: "Agent not found"
+            });
+        }
+
+        if (agent.approvalStatus !== 'approved') {
+            return res.status(403).json({
+                success: false,
+                message: `Certificate only available for approved agents. Your status: ${agent.approvalStatus}`,
+                status: agent.approvalStatus
+            });
+        }
+
+        const certYear = new Date(agent.approvedAt || agent.createdAt).getFullYear();
+        const shortId = agent._id.toString().slice(-6).toUpperCase();
+        const certificateId = `AGT-${certYear}-${shortId}`;
+
+        const verificationUrl = `${process.env.FRONTEND_URL || 'http://localhost:5173'}/verify-agent/${agent._id}`;
+
+        res.json({
+            success: true,
+            certificate: {
+                certificateId,
+                issuedAt: agent.approvedAt || agent.createdAt,
+                verificationUrl,
+
+                agent: {
+                    id: agent._id,
+                    name: agent.name,
+                    email: agent.email,
+                    phone: agent.phone,
+                    jobTitle: agent.jobTitle,
+                    company: agent.company,
+                    specialization: agent.specialization,
+                    experience: agent.experience,
+                    education: agent.education,
+                    city: agent.city,
+                    state: agent.state,
+                    country: agent.country,
+                    bio: agent.bio,
+                    languages: agent.languages,
+                    skills: agent.skills,
+                    profileImage: agent.profileImageDisplayUrl || '',
+                    signature: agent.signatureDisplayUrl || '',
+                    joinedAt: agent.createdAt,
+                    approvedAt: agent.approvedAt,
+                    certificateValidFrom: agent.certificateValidFrom,
+                    certificateValidTo: agent.certificateValidTo,
+                    renewalRequest: agent.renewalRequest,
+                    idType: agent.idType,
+                    idNumber: agent.idNumber ? `****${agent.idNumber.slice(-4)}` : ''
+                }
+            }
+        });
+
+    } catch (error) {
+        console.error("❌ Get Certificate Error:", error);
+        res.status(500).json({
+            success: false,
+            message: "Error fetching certificate",
+            error: error.message
+        });
+    }
+};
+
+// ============================================
+// 16. REQUEST CERTIFICATE RENEWAL (Agent)
+// ============================================
+export const requestRenewal = async (req, res) => {
+    try {
+        const agent = await Agent.findById(req.agent.id);
+
+        if (!agent) {
+            return res.status(404).json({ success: false, message: "Agent not found" });
+        }
+
+        if (agent.approvalStatus !== 'approved') {
+            return res.status(403).json({
+                success: false,
+                message: "Only approved agents can request renewal"
+            });
+        }
+
+        const now = new Date();
+        const validTo = agent.certificateValidTo || agent.approvedAt;
+
+        if (!validTo) {
+            return res.status(400).json({ success: false, message: "No certificate validity found" });
+        }
+
+        const daysUntilExpiry = Math.ceil((new Date(validTo) - now) / (1000 * 60 * 60 * 24));
+
+        if (daysUntilExpiry > 30) {
+            return res.status(400).json({
+                success: false,
+                message: `Renewal available only within 30 days of expiry. Days remaining: ${daysUntilExpiry}`,
+                daysUntilExpiry
+            });
+        }
+
+        if (agent.renewalRequest?.status === 'pending') {
+            return res.status(400).json({
+                success: false,
+                message: "You already have a pending renewal request"
+            });
+        }
+
+        agent.renewalRequest = {
+            status: 'pending',
+            requestedAt: new Date(),
+            reviewedAt: null,
+            reviewedBy: null,
+            rejectionReason: '',
+            notes: req.body.notes || ''
+        };
+
+        await agent.save();
+
+        res.json({
+            success: true,
+            message: "Renewal request submitted successfully.",
+            renewalRequest: agent.renewalRequest
+        });
+
+    } catch (error) {
+        console.error("❌ Request Renewal Error:", error);
+        res.status(500).json({ success: false, message: error.message });
+    }
+};
+
+// ============================================
+// 17. GET ALL RENEWAL REQUESTS (Admin)
+// ============================================
+export const getRenewalRequests = async (req, res) => {
+    try {
+        const { status = 'pending' } = req.query;
+
+        const filter = { 'renewalRequest.status': status };
+
+        const agents = await Agent.find(filter)
+            .select('name email phone jobTitle company certificateValidFrom certificateValidTo renewalRequest approvalStatus profileImage profileImageUrl createdAt approvedAt')
+            .sort({ 'renewalRequest.requestedAt': -1 });
+
+        res.json({
+            success: true,
+            count: agents.length,
+            requests: agents
+        });
+
+    } catch (error) {
+        console.error("❌ Get Renewal Requests Error:", error);
+        res.status(500).json({ success: false, message: error.message });
+    }
+};
+
+// ============================================
+// 18. APPROVE RENEWAL (Admin)
+// ============================================
+export const approveRenewal = async (req, res) => {
+    try {
+        const { id } = req.params;
+        const adminId = req.admin.id;
+        const { validityYears = 1, notes = '' } = req.body;
+
+        const agent = await Agent.findById(id);
+        if (!agent) {
+            return res.status(404).json({ success: false, message: "Agent not found" });
+        }
+
+        if (agent.renewalRequest?.status !== 'pending') {
+            return res.status(400).json({
+                success: false,
+                message: "No pending renewal request for this agent"
+            });
+        }
+
+        const now = new Date();
+        const newValidTo = new Date(now);
+        newValidTo.setFullYear(newValidTo.getFullYear() + Number(validityYears));
+
+        agent.certificateValidFrom = now;
+        agent.certificateValidTo = newValidTo;
+
+        agent.renewalRequest = {
+            status: 'approved',
+            requestedAt: agent.renewalRequest?.requestedAt,
+            reviewedAt: now,
+            reviewedBy: adminId,
+            rejectionReason: '',
+            notes: notes || ''
+        };
+
+        await agent.save();
+
+        try {
+            await sendApprovalEmail(agent.email, agent.name);
+        } catch (e) {
+            console.error('Email error:', e.message);
+        }
+
+        res.json({
+            success: true,
+            message: `Certificate renewed successfully! New expiry: ${newValidTo.toLocaleDateString()}`,
+            agent: {
+                id: agent._id,
+                name: agent.name,
+                email: agent.email,
+                certificateValidFrom: agent.certificateValidFrom,
+                certificateValidTo: agent.certificateValidTo
+            }
+        });
+
+    } catch (error) {
+        console.error("❌ Approve Renewal Error:", error);
+        res.status(500).json({ success: false, message: error.message });
+    }
+};
+
+// ============================================
+// 19. REJECT RENEWAL (Admin)
+// ============================================
+export const rejectRenewal = async (req, res) => {
+    try {
+        const { id } = req.params;
+        const { reason } = req.body;
+        const adminId = req.admin.id;
+
+        if (!reason) {
+            return res.status(400).json({ success: false, message: "Rejection reason required" });
+        }
+
+        const agent = await Agent.findById(id);
+        if (!agent) {
+            return res.status(404).json({ success: false, message: "Agent not found" });
+        }
+
+        if (agent.renewalRequest?.status !== 'pending') {
+            return res.status(400).json({ success: false, message: "No pending renewal request" });
+        }
+
+        agent.renewalRequest = {
+            status: 'rejected',
+            requestedAt: agent.renewalRequest?.requestedAt,
+            reviewedAt: new Date(),
+            reviewedBy: adminId,
+            rejectionReason: reason,
+            notes: ''
+        };
+
+        await agent.save();
+
+        res.json({
+            success: true,
+            message: "Renewal request rejected",
+            agent: { id: agent._id, name: agent.name, email: agent.email }
+        });
+
+    } catch (error) {
+        console.error("❌ Reject Renewal Error:", error);
+        res.status(500).json({ success: false, message: error.message });
+    }
+};
+
+// ============================================
+// 20. AGENT FORGOT PASSWORD — Step 1: Send OTP
+// ============================================
+export const forgotPassword = async (req, res) => {
+    try {
+        const { email } = req.body;
+
+        console.log("=========================================");
+        console.log("🔐 AGENT FORGOT PASSWORD REQUEST");
+        console.log("📧 Email:", email);
+        console.log("=========================================");
+
+        if (!email) {
+            return res.status(400).json({
+                success: false,
+                message: "Email is required"
+            });
+        }
+
+        const agent = await Agent.findOne({ email: email.toLowerCase() });
+        if (!agent) {
+            return res.status(404).json({
+                success: false,
+                message: "No agent found with this email"
+            });
+        }
+
+        const otp = generateOTP();
+        const otpExpiry = new Date(Date.now() + 10 * 60 * 1000);
+
+        console.log("🔑 Generated OTP:", otp);
+
+        agent.otp = otp;
+        agent.otpExpiry = otpExpiry;
+        await agent.save();
+
+        try {
+            await sendPasswordResetOTPEmail(agent.email, otp, agent.name);
+            console.log("✅ Password reset OTP email sent");
+        } catch (emailError) {
+            console.log("⚠️ Email error:", emailError.message);
+        }
+
+        res.json({
+            success: true,
+            message: "OTP sent to your email. Please check your inbox.",
+            email: agent.email
+        });
+
+    } catch (error) {
+        console.error("❌ Agent ForgotPassword Error:", error);
+        res.status(500).json({
+            success: false,
+            message: "Error processing forgot password request",
+            error: error.message
+        });
+    }
+};
+
+// ============================================
+// 21. AGENT VERIFY RESET OTP — Step 2
+// ============================================
+export const verifyResetOTP = async (req, res) => {
+    try {
+        const { email, otp } = req.body;
+
+        console.log("🔐 AGENT VERIFY RESET OTP");
+        console.log("📧 Email:", email, "| 🔑 OTP:", otp);
+
+        if (!email || !otp) {
+            return res.status(400).json({
+                success: false,
+                message: "Email and OTP are required"
+            });
+        }
+
+        const agent = await Agent.findOne({ email: email.toLowerCase() });
+
+        if (!agent) {
+            return res.status(404).json({
+                success: false,
+                message: "Agent not found"
+            });
+        }
+
+        const receivedOtp = String(otp).trim();
+        const storedOtp = agent.otp ? String(agent.otp).trim() : '';
+
+        if (!storedOtp) {
+            return res.status(400).json({
+                success: false,
+                message: "No OTP found. Please request a new one."
+            });
+        }
+
+        if (receivedOtp !== storedOtp) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid OTP"
+            });
+        }
+
+        if (isOTPExpired(agent.otpExpiry)) {
+            return res.status(400).json({
+                success: false,
+                message: "OTP has expired. Please request a new one."
+            });
+        }
+
+        res.json({
+            success: true,
+            message: "OTP verified successfully! You can now reset your password."
+        });
+
+    } catch (error) {
+        console.error("❌ Agent Verify Reset OTP Error:", error);
+        res.status(500).json({
+            success: false,
+            message: "Server error during OTP verification",
+            error: error.message
+        });
+    }
+};
+
+// ============================================
+// 22. AGENT RESET PASSWORD — Step 3
+// ============================================
+export const resetPassword = async (req, res) => {
+    try {
+        const { email, otp, newPassword, confirmNewPassword } = req.body;
+
+        console.log("🔐 AGENT RESET PASSWORD REQUEST");
+        console.log("📧 Email:", email);
+
+        if (!email || !otp || !newPassword || !confirmNewPassword) {
+            return res.status(400).json({
+                success: false,
+                message: "All fields are required"
+            });
+        }
+
+        if (newPassword !== confirmNewPassword) {
+            return res.status(400).json({
+                success: false,
+                message: "Passwords do not match"
+            });
+        }
+
+        if (newPassword.length < 6) {
+            return res.status(400).json({
+                success: false,
+                message: "Password must be at least 6 characters"
+            });
+        }
+
+        const agent = await Agent.findOne({ email: email.toLowerCase() });
+
+        if (!agent) {
+            return res.status(404).json({
+                success: false,
+                message: "Agent not found"
+            });
+        }
+
+        const receivedOtp = String(otp).trim();
+        const storedOtp = agent.otp ? String(agent.otp).trim() : '';
+
+        if (!storedOtp || receivedOtp !== storedOtp) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid OTP. Please verify again."
+            });
+        }
+
+        if (isOTPExpired(agent.otpExpiry)) {
+            return res.status(400).json({
+                success: false,
+                message: "OTP has expired. Please request a new one."
+            });
+        }
+
+        agent.password = newPassword;
+        agent.otp = null;
+        agent.otpExpiry = null;
+        agent.resetToken = null;
+        agent.resetTokenExpiry = null;
+        await agent.save();
+
+        console.log("✅ Password reset successfully for:", agent.email);
+
+        res.json({
+            success: true,
+            message: "Password reset successfully! You can now login with your new password."
+        });
+
+    } catch (error) {
+        console.error("❌ Agent ResetPassword Error:", error);
+        res.status(500).json({
+            success: false,
+            message: "Error resetting password",
             error: error.message
         });
     }

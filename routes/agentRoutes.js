@@ -10,7 +10,10 @@ import {
     updateProfile,
     changePassword,
     getCertificate,
-    requestRenewal          // ⭐ renewal request function
+    requestRenewal,
+    forgotPassword,
+    verifyResetOTP,
+    resetPassword
 } from '../controllers/agentController.js';
 import { protectAgent } from '../middleware/auth.js';
 
@@ -47,16 +50,24 @@ router.post('/resend-otp', resendOTP);
 router.post('/login', login);
 
 // ============================================
+// FORGOT PASSWORD — OTP-based 3-step flow
+// ============================================
+router.post('/forgot-password', forgotPassword);        // Step 1: Send OTP
+router.post('/verify-reset-otp', verifyResetOTP);       // Step 2: Verify OTP
+router.post('/reset-password', resetPassword);          // Step 3: Reset Password
+
+// ============================================
 // AGENT PROTECTED ROUTES
 // ============================================
 
-// ⭐ CERTIFICATE — MUST be before '/:id' route!
+// ⭐ Certificate — MUST be before generic /:id
 router.get('/certificate', protectAgent, getCertificate);
-
-// ⭐ RENEWAL REQUEST — agent applies for renewal
 router.post('/certificate/request-renewal', protectAgent, requestRenewal);
 
+// ⭐ Profile
 router.get('/profile', protectAgent, getProfile);
+
+// ⭐ Update Profile (with file uploads)
 router.put(
     '/:id',
     upload.fields([
@@ -66,6 +77,8 @@ router.put(
     protectAgent,
     updateProfile
 );
+
+// ⭐ Change Password
 router.put('/:id/change-password', protectAgent, changePassword);
 
 export default router;

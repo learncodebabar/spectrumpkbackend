@@ -2,7 +2,7 @@ import Admin from "../models/Admin.js";
 import OTPStore from "../models/OTPStore.js";
 import jwt from "jsonwebtoken";
 import { generateOTP, isOTPExpired } from "../utils/otpGenerator.js";
-import { sendOTPEmail } from "../services/emailService.js";
+import { sendOTPEmail,sendPasswordResetOTPEmail } from "../services/emailService.js";
 
 // ============================================
 // 1. SIGN UP
@@ -690,9 +690,18 @@ export const changePassword = async (req, res) => {
 // ============================================
 // 12. FORGOT PASSWORD
 // ============================================
+// ============================================
+// 12. FORGOT PASSWORD — Step 1: Send OTP
+// ============================================
 export const forgotPassword = async (req, res) => {
     try {
         const { email } = req.body;
+
+        console.log("=========================================");
+        console.log("🔐 FORGOT PASSWORD REQUEST");
+        console.log("=========================================");
+        console.log("📧 Email:", email);
+        console.log("=========================================");
 
         if (!email) {
             return res.status(400).json({
@@ -701,6 +710,7 @@ export const forgotPassword = async (req, res) => {
             });
         }
 
+        // Check if admin exists
         const admin = await Admin.findOne({ email: email.toLowerCase() });
         if (!admin) {
             return res.status(404).json({
@@ -709,20 +719,30 @@ export const forgotPassword = async (req, res) => {
             });
         }
 
-        const resetToken = jwt.sign(
-            { id: admin._id, email: admin.email },
-            process.env.JWT_SECRET || "your_jwt_secret_key_here",
-            { expiresIn: "1h" }
-        );
+        // Generate OTP (10 minutes expiry for password reset)
+        const otp = generateOTP();
+        const otpExpiry = new Date(Date.now() + 10 * 60 * 1000);
 
-        admin.resetToken = resetToken;
-        admin.resetTokenExpiry = Date.now() + 3600000;
+        console.log("🔑 Generated OTP:", otp);
+
+        // Save OTP to admin
+        admin.otp = otp;
+        admin.otpExpiry = otpExpiry;
         await admin.save();
+        console.log("✅ OTP saved to admin");
+
+        // Send OTP email
+        try {
+            await sendPasswordResetOTPEmail(admin.email, otp, admin.name);
+            console.log("✅ Password reset OTP email sent");
+        } catch (emailError) {
+            console.log("⚠️ Email error:", emailError.message);
+        }
 
         res.json({
             success: true,
-            message: "Password reset link sent to your email",
-            resetToken: resetToken
+            message: "OTP sent to your email. Please check your inbox.",
+            email: admin.email
         });
 
     } catch (error) {
@@ -734,16 +754,94 @@ export const forgotPassword = async (req, res) => {
         });
     }
 };
-
 // ============================================
-// 13. RESET PASSWORD
+// 13. VERIFY RESET OTP — Step 2: Verify OTP
+// ============================================
+export const verifyResetOTP = async (req, res) => {
+    try {
+        const { email, otp } = req.body;
+
+        console.log("=========================================");
+        console.log("🔐 VERIFY RESET OTP");
+        console.log("=========================================");
+        console.log("📧 Email:", email);
+        console.log("🔑 OTP:", otp);
+        console.log("=========================================");
+
+        if (!email || !otp) {
+            return res.status(400).json({
+                success: false,
+                message: "Email and OTP are required"
+            });
+        }
+
+        const admin = await Admin.findOne({ email: email.toLowerCase() });
+
+        if (!admin) {
+            return res.status(404).json({
+                success: false,
+                message: "Admin not found"
+            });
+        }
+
+        console.log("📋 Stored OTP:", admin.otp);
+
+        const receivedOtp = String(otp).trim();
+        const storedOtp = admin.otp ? String(admin.otp).trim() : '';
+
+        if (!storedOtp) {
+            return res.status(400).json({
+                success: false,
+                message: "No OTP found. Please request a new one."
+            });
+        }
+
+        if (receivedOtp !== storedOtp) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid OTP"
+            });
+        }
+
+        if (isOTPExpired(admin.otpExpiry)) {
+            return res.status(400).json({
+                success: false,
+                message: "OTP has expired. Please request a new one."
+            });
+        }
+
+        console.log("✅ Reset OTP Verified Successfully!");
+
+        // Don't clear OTP here — will be cleared after password reset
+
+        res.json({
+            success: true,
+            message: "OTP verified successfully! You can now reset your password."
+        });
+
+    } catch (error) {
+        console.error("❌ Verify Reset OTP Error:", error);
+        res.status(500).json({
+            success: false,
+            message: "Server error during OTP verification",
+            error: error.message
+        });
+    }
+};
+// ============================================
+// 14. RESET PASSWORD — Step 3: Set New Password
 // ============================================
 export const resetPassword = async (req, res) => {
     try {
-        const { token } = req.params;
-        const { newPassword, confirmNewPassword } = req.body;
+        const { email, otp, newPassword, confirmNewPassword } = req.body;
 
-        if (!newPassword || !confirmNewPassword) {
+        console.log("=========================================");
+        console.log("🔐 RESET PASSWORD REQUEST");
+        console.log("=========================================");
+        console.log("📧 Email:", email);
+        console.log("=========================================");
+
+        if (!email || !otp || !newPassword || !confirmNewPassword) {
             return res.status(400).json({
                 success: false,
                 message: "All fields are required"
@@ -764,20 +862,8 @@ export const resetPassword = async (req, res) => {
             });
         }
 
-        let decoded;
-        try {
-            decoded = jwt.verify(
-                token,
-                process.env.JWT_SECRET || "your_jwt_secret_key_here"
-            );
-        } catch (error) {
-            return res.status(401).json({
-                success: false,
-                message: "Invalid or expired reset token"
-            });
-        }
+        const admin = await Admin.findOne({ email: email.toLowerCase() });
 
-        const admin = await Admin.findById(decoded.id);
         if (!admin) {
             return res.status(404).json({
                 success: false,
@@ -785,14 +871,37 @@ export const resetPassword = async (req, res) => {
             });
         }
 
+        // Verify OTP again (double check)
+        const receivedOtp = String(otp).trim();
+        const storedOtp = admin.otp ? String(admin.otp).trim() : '';
+
+        if (!storedOtp || receivedOtp !== storedOtp) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid OTP. Please verify again."
+            });
+        }
+
+        if (isOTPExpired(admin.otpExpiry)) {
+            return res.status(400).json({
+                success: false,
+                message: "OTP has expired. Please request a new one."
+            });
+        }
+
+        // Update password (will be hashed by pre-save hook)
         admin.password = newPassword;
+        admin.otp = null;
+        admin.otpExpiry = null;
         admin.resetToken = null;
         admin.resetTokenExpiry = null;
         await admin.save();
 
+        console.log("✅ Password reset successfully for:", admin.email);
+
         res.json({
             success: true,
-            message: "Password reset successfully"
+            message: "Password reset successfully! You can now login with your new password."
         });
 
     } catch (error) {

@@ -41,7 +41,9 @@ import dashboardRoutes from "./routes/dashboardRoutes.js";
 import agentDashboardRoutes from "./routes/agentDashboardRoutes.js";
 import paymentRoutes from "./routes/paymentRoutes.js";
 import certificateSettingsRoutes from './routes/certificateSettingsRoutes.js';
-
+import subUserRoutes from './routes/subUserRoutes.js';
+import contactSettingsRoutes from './routes/contactSettingsRoutes.js';
+import unifiedAuthRoutes from './routes/unifiedAuthRoutes.js';
 const app = express();
 
 // ============================================
@@ -152,6 +154,9 @@ app.get("/api/health", (req, res) => {
 // ============================================
 // API ROUTES
 // ============================================
+app.use('/api', subUserRoutes);
+app.use('/api', contactSettingsRoutes);
+
 
 // Admin Routes
 app.use('/api', certificateSettingsRoutes);
@@ -166,11 +171,10 @@ app.use('/api/agent/dashboard', agentDashboardRoutes);
 app.use('/api/agent', applicationRoutes);
 app.use('/api/agent', agentRoutes);
 app.use('/api/agent/payments', agentPaymentRoutes);
-
 // Public Routes
 app.use('/api/universities', universityRoutes);
 app.use('/api/programs', programRoutes);
-
+app.use('/api', unifiedAuthRoutes);
 // ============================================
 // ERROR HANDLER
 // ============================================

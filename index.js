@@ -51,8 +51,8 @@ const app = express();
 // ============================================
 app.use(cors({
     origin: [
-        'https://scholarship-three-kappa.vercel.app',
-        'https://newsoloer.vercel.app',
+        'http://spectrumpk.com',
+        'http://www.spectrumpk.com',
         'http://localhost:3000',
         'http://localhost:5173',
         'http://localhost:5174',

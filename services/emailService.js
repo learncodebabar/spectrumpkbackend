@@ -10,11 +10,53 @@ console.log('📧 Email Configuration:');
 console.log(`   EMAIL_USER: ${process.env.EMAIL_USER || '❌ Missing'}`);
 console.log(`   EMAIL_PASS: ${process.env.EMAIL_PASS ? '✅ Loaded' : '❌ Missing'}`);
 
-const EMAIL_USER = process.env.EMAIL_USER || 'no-reply@spectrumpk.com';
-const EMAIL_PASS = process.env.EMAIL_PASS || 'SpectrumTest2026';
+const EMAIL_USER = process.env.EMAIL_USER;
+const EMAIL_PASS = process.env.EMAIL_PASS;
+
+if (!EMAIL_USER || !EMAIL_PASS) {
+    console.error('❌ FATAL: EMAIL_USER and EMAIL_PASS must be set in .env');
+    process.exit(1);
+}
 
 const BRAND_NAME = 'Spectrum PK';
-const FRONTEND_URL = process.env.FRONTEND_URL || 'http://localhost:5173';
+
+// ============================================
+// FRONTEND URL HANDLING (LOCAL + APEX + WWW)
+// ============================================
+const IS_PRODUCTION = process.env.NODE_ENV === 'production';
+
+// Parse comma-separated URLs from env, trim, filter empties
+const FRONTEND_URLS = (
+    process.env.FRONTEND_URLS ||
+    'http://localhost:5173,https://spectrumpk.com,https://www.spectrumpk.com'
+)
+    .split(',')
+    .map(url => url.trim().replace(/\/+$/, '')) // strip trailing slashes
+    .filter(Boolean);
+
+// Named URL pickers
+const FRONTEND_URL_LOCAL =
+    FRONTEND_URLS.find(u => u.includes('localhost') || u.includes('127.0.0.1')) ||
+    'http://localhost:5173';
+
+const FRONTEND_URL_WWW =
+    FRONTEND_URLS.find(u => u.includes('://www.')) ||
+    'https://www.spectrumpk.com';
+
+const FRONTEND_URL_APEX =
+    FRONTEND_URLS.find(u => !u.includes('localhost') && !u.includes('127.0.0.1') && !u.includes('://www.')) ||
+    'https://spectrumpk.com';
+
+// Default URL used in emails (depends on environment)
+const FRONTEND_URL = IS_PRODUCTION
+    ? (process.env.FRONTEND_URL_PRIMARY || FRONTEND_URL_APEX).replace(/\/+$/, '')
+    : FRONTEND_URL_LOCAL;
+
+console.log('🌐 Frontend URLs:');
+console.log(`   Local:   ${FRONTEND_URL_LOCAL}`);
+console.log(`   Apex:    ${FRONTEND_URL_APEX}`);
+console.log(`   WWW:     ${FRONTEND_URL_WWW}`);
+console.log(`   Default: ${FRONTEND_URL} (${IS_PRODUCTION ? 'production' : 'development'})`);
 
 // ============================================
 // TRANSPORTER
@@ -36,7 +78,7 @@ const transporter = nodemailer.createTransport({
     socketTimeout: 60000
 });
 
-transporter.verify((error, success) => {
+transporter.verify((error) => {
     if (error) {
         console.error('❌ Email configuration error:', error.message);
     } else {
@@ -70,18 +112,38 @@ const emailStyles = `
 `;
 
 // ============================================
+// FRONTEND LINKS FOOTER (shown in every email)
+// ============================================
+const buildFrontendLinksFooter = () => {
+    const links = [
+        { label: '🌐 Main Site', url: FRONTEND_URL_APEX },
+        { label: '🔗 WWW Site', url: FRONTEND_URL_WWW },
+        { label: '💻 Local Dev', url: FRONTEND_URL_LOCAL, onlyInDev: true }
+    ].filter(l => (IS_PRODUCTION ? !l.onlyInDev : true));
+
+    return `
+        <div style="margin-top: 20px; padding: 15px; background: #f7fafc; border-radius: 8px; border: 1px solid #e2e8f0;">
+            <p style="margin: 0 0 10px 0; font-size: 13px; color: #718096; text-align: center;">
+                Access ${BRAND_NAME} from any of these URLs:
+            </p>
+            <p style="text-align: center; margin: 0;">
+                ${links
+                    .map(
+                        l =>
+                            `<a href="${l.url}" style="color: #2563eb; text-decoration: none; margin: 0 8px; font-size: 13px; font-weight: 600;">${l.label}</a>`
+                    )
+                    .join('<span style="color: #cbd5e0;">|</span>')}
+            </p>
+        </div>
+    `;
+};
+
+// ============================================
 // 1. SEND OTP EMAIL
 // ============================================
 export const sendOTPEmail = async (email, otp, type) => {
     try {
-        if (!EMAIL_USER || !EMAIL_PASS) {
-            console.error('❌ Email credentials missing');
-            console.log('📧 OTP (testing):', otp);
-            return false;
-        }
-
         console.log(`📧 Sending OTP to: ${email}`);
-        console.log(`🔑 OTP: ${otp}`);
 
         let subject = `🔐 Verification Code - ${BRAND_NAME}`;
         let title = 'Verification Code';
@@ -124,6 +186,7 @@ export const sendOTPEmail = async (email, otp, type) => {
                                 <h1>${otp}</h1>
                             </div>
                             <p class="expiry">⏰ This code will expire in <strong>2 minutes</strong></p>
+                            ${buildFrontendLinksFooter()}
                             <hr />
                             <p class="footer">If you didn't request this, please ignore this email.</p>
                             <p class="footer-small">This is an automated message from <strong>${BRAND_NAME}</strong>.</p>
@@ -145,7 +208,6 @@ export const sendOTPEmail = async (email, otp, type) => {
         console.log(`✅ OTP email sent successfully to ${email}`);
         console.log(`📧 Message ID: ${info.messageId}`);
         return true;
-
     } catch (error) {
         console.error('❌ Email send error:', error.message);
         return false;
@@ -198,7 +260,7 @@ export const sendApprovalEmail = async (email, name) => {
                                 <a href="${FRONTEND_URL}/agent/login" class="button">Login to Your Account</a>
                             </div>
 
-                            <p>Welcome aboard! We're excited to have you as part of our team.</p>
+                            ${buildFrontendLinksFooter()}
 
                             <hr />
                             <p class="footer">If you have any questions, feel free to contact our support team.</p>
@@ -221,7 +283,6 @@ export const sendApprovalEmail = async (email, name) => {
         console.log(`✅ Approval email sent to ${email}`);
         console.log(`📧 Message ID: ${info.messageId}`);
         return true;
-
     } catch (error) {
         console.error('❌ Approval email error:', error.message);
         return false;
@@ -271,6 +332,8 @@ export const sendRejectionEmail = async (email, name, reason) => {
 
                             <p>If you believe this is a mistake or have any questions, please don't hesitate to contact our support team.</p>
 
+                            ${buildFrontendLinksFooter()}
+
                             <hr />
                             <p class="footer">We appreciate your interest and wish you the best.</p>
                             <p class="footer-small">This is an automated message from <strong>${BRAND_NAME}</strong>.</p>
@@ -292,7 +355,6 @@ export const sendRejectionEmail = async (email, name, reason) => {
         console.log(`✅ Rejection email sent to ${email}`);
         console.log(`📧 Message ID: ${info.messageId}`);
         return true;
-
     } catch (error) {
         console.error('❌ Rejection email error:', error.message);
         return false;
@@ -345,6 +407,8 @@ export const sendPendingEmail = async (email, name) => {
 
                             <p>We appreciate your patience during this process. If you have any questions in the meantime, feel free to contact us.</p>
 
+                            ${buildFrontendLinksFooter()}
+
                             <hr />
                             <p class="footer">Thank you for your patience!</p>
                             <p class="footer-small">This is an automated message from <strong>${BRAND_NAME}</strong>.</p>
@@ -366,25 +430,18 @@ export const sendPendingEmail = async (email, name) => {
         console.log(`✅ Pending email sent to ${email}`);
         console.log(`📧 Message ID: ${info.messageId}`);
         return true;
-
     } catch (error) {
         console.error('❌ Pending email error:', error.message);
         return false;
     }
 };
+
 // ============================================
 // 5. SEND PASSWORD RESET OTP EMAIL
 // ============================================
 export const sendPasswordResetOTPEmail = async (email, otp, name) => {
     try {
-        if (!EMAIL_USER || !EMAIL_PASS) {
-            console.error('❌ Email credentials missing');
-            console.log('📧 Reset OTP (testing):', otp);
-            return false;
-        }
-
         console.log(`📧 Sending Password Reset OTP to: ${email}`);
-        console.log(`🔑 OTP: ${otp}`);
 
         const subject = `🔐 Password Reset Code - ${BRAND_NAME}`;
         const title = 'Password Reset Request';
@@ -416,10 +473,11 @@ export const sendPasswordResetOTPEmail = async (email, otp, name) => {
                             <div class="reason-box">
                                 <strong>⚠️ Security Notice:</strong>
                                 <p style="margin: 8px 0 0 0; color: #4a5568; font-size: 14px;">
-                                    If you didn't request this, please ignore this email. 
+                                    If you didn't request this, please ignore this email.
                                     Your password will remain unchanged.
                                 </p>
                             </div>
+                            ${buildFrontendLinksFooter()}
                             <p class="footer">Never share this code with anyone.</p>
                             <p class="footer-small">This is an automated message from <strong>${BRAND_NAME}</strong>.</p>
                         </div>
@@ -440,7 +498,6 @@ export const sendPasswordResetOTPEmail = async (email, otp, name) => {
         console.log(`✅ Password reset OTP sent to ${email}`);
         console.log(`📧 Message ID: ${info.messageId}`);
         return true;
-
     } catch (error) {
         console.error('❌ Password reset OTP error:', error.message);
         return false;

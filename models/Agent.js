@@ -350,6 +350,8 @@ renewalRequest: {
         type: Date,
         default: null
     },
+    otpAttempts: { type: Number, default: 0 },   // wrong guesses on the current code
+    otpSentAt: { type: Date, default: null },     // for the resend cooldown
 
     // ============================================
     // LOGIN TRACKING

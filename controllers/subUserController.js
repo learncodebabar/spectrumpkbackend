@@ -1,4 +1,5 @@
 // backend/controllers/subUserController.js
+import { getJwtSecret } from '../utils/jwtSecret.js';
 import SubUser from '../models/SubUser.js';
 import jwt from 'jsonwebtoken';
 import { AVAILABLE_PAGES } from '../utils/permissions.js';
@@ -234,7 +235,7 @@ export const subUserLogin = async (req, res) => {
                 role: 'sub_admin',
                 permissions: user.permissions
             },
-            process.env.JWT_SECRET || 'your_jwt_secret_key_here',
+            getJwtSecret(),
             { expiresIn: '7d' }
         );
 

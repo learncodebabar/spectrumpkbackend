@@ -1,7 +1,8 @@
+import { getJwtSecret } from '../utils/jwtSecret.js';
 import Admin from "../models/Admin.js";
 import OTPStore from "../models/OTPStore.js";
 import jwt from "jsonwebtoken";
-import { generateOTP, isOTPExpired } from "../utils/otpGenerator.js";
+import { generateOTP, setOTP, checkOTP, otpCooldownRemaining } from "../utils/otpGenerator.js";
 import { sendOTPEmail,sendPasswordResetOTPEmail } from "../services/emailService.js";
 
 // ============================================
@@ -65,6 +66,15 @@ export const signUp = async (req, res) => {
             });
         }
 
+        const pending = await OTPStore.findOne({ email: email.toLowerCase() });
+        const waitSec = otpCooldownRemaining(pending);
+        if (waitSec > 0) {
+            return res.status(429).json({
+                success: false,
+                message: `Please wait ${waitSec} seconds before requesting another code.`
+            });
+        }
+
         const otp = generateOTP();
         const otpExpiry = new Date(Date.now() + 2 * 60 * 1000);
 
@@ -75,13 +85,12 @@ export const signUp = async (req, res) => {
                 name: name.trim(),
                 password: password,
                 otp: otp,
-                otpExpiry: otpExpiry
+                otpExpiry: otpExpiry,
+                otpAttempts: 0,
+                otpSentAt: new Date()
             },
             { upsert: true, new: true }
         );
-
-        console.log("✅ OTP saved in OTPStore");
-        console.log("🔑 OTP for testing:", otp);
 
         try {
             await sendOTPEmail(email, otp, 'signup');
@@ -93,8 +102,7 @@ export const signUp = async (req, res) => {
         res.status(201).json({
             success: true,
             message: "Verification code sent to your email",
-            email: email,
-            otp: otp
+            email: email
         });
 
     } catch (error) {
@@ -114,7 +122,7 @@ export const verifySignUpOTP = async (req, res) => {
     try {
         const { email, otp } = req.body;
 
-        console.log("🔐 Verify Signup OTP:", { email, otp });
+        console.log("🔐 Verify Signup OTP:", { email });
 
         if (!email || !otp) {
             return res.status(400).json({
@@ -132,17 +140,17 @@ export const verifySignUpOTP = async (req, res) => {
             });
         }
 
-        if (String(tempData.otp).trim() !== String(otp).trim()) {
-            return res.status(400).json({
-                success: false,
-                message: "Invalid OTP"
-            });
+        const check = await checkOTP(tempData, otp);
+        if (!check.ok) {
+            return res.status(check.status).json({ success: false, message: check.message });
         }
 
-        if (new Date() > new Date(tempData.otpExpiry)) {
+        // Re-check the one-admin rule: two sign-ups may have been pending at once.
+        if (await Admin.countDocuments() >= 1) {
+            await OTPStore.deleteOne({ email: email.toLowerCase() });
             return res.status(400).json({
                 success: false,
-                message: "OTP has expired. Please request a new one."
+                message: "Only one admin account is allowed"
             });
         }
 
@@ -162,7 +170,7 @@ export const verifySignUpOTP = async (req, res) => {
                 email: admin.email,
                 name: admin.name
             },
-            process.env.JWT_SECRET || "your_jwt_secret_key_here",
+            getJwtSecret(),
             { expiresIn: "7d" }
         );
 
@@ -211,11 +219,16 @@ export const resendOTP = async (req, res) => {
             });
         }
 
-        const otp = generateOTP();
-        const otpExpiry = new Date(Date.now() + 2 * 60 * 1000);
+        const waitSec = otpCooldownRemaining(tempData);
+        if (waitSec > 0) {
+            return res.status(429).json({
+                success: false,
+                message: `Please wait ${waitSec} seconds before requesting another code.`
+            });
+        }
 
-        tempData.otp = otp;
-        tempData.otpExpiry = otpExpiry;
+        const otp = generateOTP();
+        setOTP(tempData, otp, 2 * 60 * 1000);
         await tempData.save();
 
         try {
@@ -226,8 +239,7 @@ export const resendOTP = async (req, res) => {
 
         res.json({
             success: true,
-            message: "New verification code sent to your email",
-            otp: otp
+            message: "New verification code sent to your email"
         });
 
     } catch (error) {
@@ -281,15 +293,17 @@ export const signIn = async (req, res) => {
             });
         }
 
+        const waitSec = otpCooldownRemaining(admin);
+        if (waitSec > 0) {
+            return res.status(429).json({
+                success: false,
+                message: `Please wait ${waitSec} seconds before requesting another code.`
+            });
+        }
+
         const otp = generateOTP();
-        const otpExpiry = new Date(Date.now() + 2 * 60 * 1000);
-
-        console.log("🔑 Generated OTP:", otp);
-
-        admin.otp = otp;
-        admin.otpExpiry = otpExpiry;
+        setOTP(admin, otp, 2 * 60 * 1000);
         await admin.save();
-        console.log("✅ Admin OTP updated successfully");
 
         try {
             await sendOTPEmail(email, otp, 'signin');
@@ -301,8 +315,7 @@ export const signIn = async (req, res) => {
         res.json({
             success: true,
             message: "Verification code sent to your email",
-            email: admin.email,
-            otp: otp
+            email: admin.email
         });
 
     } catch (error) {
@@ -326,8 +339,6 @@ export const verifyLoginOTP = async (req, res) => {
         console.log("🔐 VERIFY LOGIN OTP ENDPOINT CALLED");
         console.log("=========================================");
         console.log("📧 Email:", email);
-        console.log("🔑 Received OTP:", otp);
-        console.log("🔑 OTP Type:", typeof otp);
         console.log("=========================================");
 
         if (!email || !otp) {
@@ -347,48 +358,16 @@ export const verifyLoginOTP = async (req, res) => {
             });
         }
 
-        console.log("📋 Admin found:", admin.email);
-        console.log("📋 Stored OTP:", admin.otp);
-        console.log("📋 Stored OTP Type:", typeof admin.otp);
-        console.log("📋 OTP Expiry:", admin.otpExpiry);
-
-        // Convert both to string for comparison
-        const receivedOtp = String(otp).trim();
-        const storedOtp = admin.otp ? String(admin.otp).trim() : '';
-
-        console.log("📋 After trim comparison:");
-        console.log("   Stored:", storedOtp);
-        console.log("   Received:", receivedOtp);
-        console.log("   Match:", receivedOtp === storedOtp);
-
-        if (!storedOtp) {
-            console.log("❌ No OTP stored in database!");
-            return res.status(400).json({
-                success: false,
-                message: "No OTP found. Please request a new one."
-            });
-        }
-
-        if (receivedOtp !== storedOtp) {
-            console.log("❌ OTP Mismatch!");
-            return res.status(400).json({
-                success: false,
-                message: "Invalid OTP"
-            });
-        }
-
-        if (isOTPExpired(admin.otpExpiry)) {
-            console.log("❌ OTP Expired!");
-            return res.status(400).json({
-                success: false,
-                message: "OTP has expired. Please request a new one."
-            });
+        const check = await checkOTP(admin, otp);
+        if (!check.ok) {
+            return res.status(check.status).json({ success: false, message: check.message });
         }
 
         console.log("✅ OTP Verified Successfully!");
 
         admin.otp = null;
         admin.otpExpiry = null;
+        admin.otpAttempts = 0;
         admin.lastLogin = new Date();
         await admin.save();
         console.log("✅ OTP cleared from admin");
@@ -399,7 +378,7 @@ export const verifyLoginOTP = async (req, res) => {
                 email: admin.email,
                 name: admin.name
             },
-            process.env.JWT_SECRET || "your_jwt_secret_key_here",
+            getJwtSecret(),
             { expiresIn: "7d" }
         );
 
@@ -524,6 +503,22 @@ export const updateAdmin = async (req, res) => {
         const { id } = req.params;
         const { name, email, password } = req.body;
 
+        // An admin may only change their own account.
+        if (String(req.admin._id || req.admin.id) !== String(id)) {
+            return res.status(403).json({
+                success: false,
+                message: "You can only update your own account"
+            });
+        }
+
+        // Password changes must go through /:id/change-password, which checks the current password.
+        if (password) {
+            return res.status(400).json({
+                success: false,
+                message: "Use the change password form to change your password"
+            });
+        }
+
         const admin = await Admin.findById(id);
         if (!admin) {
             return res.status(404).json({
@@ -546,16 +541,6 @@ export const updateAdmin = async (req, res) => {
                 });
             }
             admin.email = email.toLowerCase().trim();
-        }
-
-        if (password) {
-            if (password.length < 6) {
-                return res.status(400).json({
-                    success: false,
-                    message: "Password must be at least 6 characters"
-                });
-            }
-            admin.password = password;
         }
 
         await admin.save();
@@ -631,6 +616,14 @@ export const changePassword = async (req, res) => {
     try {
         const { id } = req.params;
         const { currentPassword, newPassword, confirmNewPassword } = req.body;
+
+        // An admin may only change their own account.
+        if (String(req.admin._id || req.admin.id) !== String(id)) {
+            return res.status(403).json({
+                success: false,
+                message: "You can only change the password of your own account"
+            });
+        }
 
         if (!currentPassword || !newPassword || !confirmNewPassword) {
             return res.status(400).json({
@@ -719,15 +712,17 @@ export const forgotPassword = async (req, res) => {
             });
         }
 
+        const waitSec = otpCooldownRemaining(admin);
+        if (waitSec > 0) {
+            return res.status(429).json({
+                success: false,
+                message: `Please wait ${waitSec} seconds before requesting another code.`
+            });
+        }
+
         // Generate OTP (10 minutes expiry for password reset)
         const otp = generateOTP();
-        const otpExpiry = new Date(Date.now() + 10 * 60 * 1000);
-
-        console.log("🔑 Generated OTP:", otp);
-
-        // Save OTP to admin
-        admin.otp = otp;
-        admin.otpExpiry = otpExpiry;
+        setOTP(admin, otp, 10 * 60 * 1000);
         await admin.save();
         console.log("✅ OTP saved to admin");
 
@@ -765,7 +760,6 @@ export const verifyResetOTP = async (req, res) => {
         console.log("🔐 VERIFY RESET OTP");
         console.log("=========================================");
         console.log("📧 Email:", email);
-        console.log("🔑 OTP:", otp);
         console.log("=========================================");
 
         if (!email || !otp) {
@@ -784,30 +778,9 @@ export const verifyResetOTP = async (req, res) => {
             });
         }
 
-        console.log("📋 Stored OTP:", admin.otp);
-
-        const receivedOtp = String(otp).trim();
-        const storedOtp = admin.otp ? String(admin.otp).trim() : '';
-
-        if (!storedOtp) {
-            return res.status(400).json({
-                success: false,
-                message: "No OTP found. Please request a new one."
-            });
-        }
-
-        if (receivedOtp !== storedOtp) {
-            return res.status(400).json({
-                success: false,
-                message: "Invalid OTP"
-            });
-        }
-
-        if (isOTPExpired(admin.otpExpiry)) {
-            return res.status(400).json({
-                success: false,
-                message: "OTP has expired. Please request a new one."
-            });
+        const check = await checkOTP(admin, otp);
+        if (!check.ok) {
+            return res.status(check.status).json({ success: false, message: check.message });
         }
 
         console.log("✅ Reset OTP Verified Successfully!");
@@ -871,28 +844,17 @@ export const resetPassword = async (req, res) => {
             });
         }
 
-        // Verify OTP again (double check)
-        const receivedOtp = String(otp).trim();
-        const storedOtp = admin.otp ? String(admin.otp).trim() : '';
-
-        if (!storedOtp || receivedOtp !== storedOtp) {
-            return res.status(400).json({
-                success: false,
-                message: "Invalid OTP. Please verify again."
-            });
-        }
-
-        if (isOTPExpired(admin.otpExpiry)) {
-            return res.status(400).json({
-                success: false,
-                message: "OTP has expired. Please request a new one."
-            });
+        // Verify OTP again (wrong guesses here count too)
+        const check = await checkOTP(admin, otp);
+        if (!check.ok) {
+            return res.status(check.status).json({ success: false, message: check.message });
         }
 
         // Update password (will be hashed by pre-save hook)
         admin.password = newPassword;
         admin.otp = null;
         admin.otpExpiry = null;
+        admin.otpAttempts = 0;
         admin.resetToken = null;
         admin.resetTokenExpiry = null;
         await admin.save();

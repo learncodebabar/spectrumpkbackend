@@ -8,6 +8,7 @@ export const AVAILABLE_PAGES = [
     { key: 'programs', label: 'Programs', icon: 'FaGraduationCap', group: 'Management' },
     { key: 'certificate-settings', label: 'Certificate Settings', icon: 'FaCertificate', group: 'Certificates' },
     { key: 'renewals', label: 'Renewal Requests', icon: 'FaClock', group: 'Certificates' },
+    { key: 'contact-settings', label: 'Contact Settings', icon: 'FaAddressBook', group: 'Settings' },
     { key: 'profile', label: 'Profile', icon: 'FaUser', group: 'Account' }
 ];
 

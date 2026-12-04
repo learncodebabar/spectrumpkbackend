@@ -1,4 +1,5 @@
 import University from "../models/University.js";
+import { safeFileName } from '../utils/safeUpload.js';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -55,7 +56,7 @@ export const createUniversity = async (req, res) => {
                 fs.mkdirSync(uploadDir, { recursive: true });
             }
             
-            const fileName = `uni_${Date.now()}_${req.file.originalname}`;
+            const fileName = safeFileName('uni', req.file);
             const filePath = path.join(uploadDir, fileName);
             fs.writeFileSync(filePath, req.file.buffer);
             logoUrl = `/uploads/universities/${fileName}`;
@@ -241,7 +242,7 @@ export const updateUniversity = async (req, res) => {
                 fs.mkdirSync(uploadDir, { recursive: true });
             }
             
-            const fileName = `uni_${Date.now()}_${req.file.originalname}`;
+            const fileName = safeFileName('uni', req.file);
             const filePath = path.join(uploadDir, fileName);
             fs.writeFileSync(filePath, req.file.buffer);
             university.logo = `/uploads/universities/${fileName}`;

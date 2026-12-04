@@ -11,6 +11,7 @@ import {
     reviewApplication
 } from '../controllers/applicationController.js';
 import { protect as adminProtect } from '../middleware/auth.js';
+import { checkPermission, requireMainAdmin } from '../middleware/subUserAuth.js';
 import upload from '../middleware/upload.js';
 
 const router = express.Router();
@@ -48,13 +49,13 @@ const applicationUpload = upload.fields([
 // ============================================
 // ADMIN APPLICATION ROUTES
 // ============================================
-router.get('/applications/stats', adminProtect, adminGetStats);
-router.get('/applications', adminProtect, adminGetAllApplications);
-router.get('/applications/:id', adminProtect, adminGetApplicationById);
-router.put('/applications/:id', adminProtect, applicationUpload, adminUpdateApplication);
-router.delete('/applications/:id', adminProtect, adminDeleteApplication);
-router.patch('/applications/:id/approve', adminProtect, approveApplication);
-router.patch('/applications/:id/reject', adminProtect, rejectApplication);
-router.patch('/applications/:id/review', adminProtect, reviewApplication);
+router.get('/applications/stats', adminProtect, checkPermission('applications', 'dashboard'), adminGetStats);
+router.get('/applications', adminProtect, checkPermission('applications', 'dashboard', 'payments'), adminGetAllApplications);
+router.get('/applications/:id', adminProtect, checkPermission('applications', 'payments'), adminGetApplicationById);
+router.put('/applications/:id', adminProtect, checkPermission('applications'), applicationUpload, adminUpdateApplication);
+router.delete('/applications/:id', adminProtect, checkPermission('applications'), adminDeleteApplication);
+router.patch('/applications/:id/approve', adminProtect, checkPermission('applications'), approveApplication);
+router.patch('/applications/:id/reject', adminProtect, checkPermission('applications'), rejectApplication);
+router.patch('/applications/:id/review', adminProtect, checkPermission('applications'), reviewApplication);
 
 export default router;

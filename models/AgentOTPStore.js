@@ -67,8 +67,10 @@ const agentOTPStoreSchema = new mongoose.Schema({
     bio: { type: String, default: '' },
 
     // OTP
-    otp: { type: String, required: true },
-    otpExpiry: { type: Date, required: true },
+    otp: { type: String, default: null },
+    otpExpiry: { type: Date, default: null },
+    otpAttempts: { type: Number, default: 0 },   // wrong guesses on the current code
+    otpSentAt: { type: Date, default: null },     // for the resend cooldown
 
     createdAt: {
         type: Date,

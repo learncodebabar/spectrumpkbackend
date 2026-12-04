@@ -1,6 +1,7 @@
 // backend/controllers/programController.js
 import Program from "../models/Program.js";
 import University from "../models/University.js";
+import { safeFileName } from '../utils/safeUpload.js';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -57,10 +58,7 @@ export const createProgram = async (req, res) => {
                 fs.mkdirSync(uploadDir, { recursive: true });
             }
             
-            const timestamp = Date.now();
-            const randomStr = Math.random().toString(36).substring(2, 8);
-            const ext = path.extname(req.file.originalname);
-            const fileName = `banner_${timestamp}_${randomStr}${ext}`;
+            const fileName = safeFileName('banner', req.file);
             const filePath = path.join(uploadDir, fileName);
             
             fs.writeFileSync(filePath, req.file.buffer);
@@ -208,10 +206,7 @@ export const updateProgram = async (req, res) => {
                 fs.mkdirSync(uploadDir, { recursive: true });
             }
 
-            const timestamp = Date.now();
-            const randomStr = Math.random().toString(36).substring(2, 8);
-            const ext = path.extname(req.file.originalname);
-            const fileName = `banner_${timestamp}_${randomStr}${ext}`;
+            const fileName = safeFileName('banner', req.file);
             const filePath = path.join(uploadDir, fileName);
             
             fs.writeFileSync(filePath, req.file.buffer);

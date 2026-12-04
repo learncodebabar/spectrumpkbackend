@@ -12,6 +12,11 @@ import { fileURLToPath } from "url";
 // Certificate Settings
 dotenv.config();
 
+// Refuse to start without a JWT secret: otherwise tokens can't be verified safely.
+if (!process.env.JWT_SECRET || !process.env.JWT_SECRET.trim()) {
+    throw new Error('JWT_SECRET is not set. Add it to the environment before starting the server.');
+}
+
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
@@ -72,7 +77,14 @@ app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 // ============================================
 // STATIC FILES
 // ============================================
-app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
+app.use('/uploads', express.static(path.join(__dirname, 'uploads'), {
+    dotfiles: 'deny',
+    setHeaders: (res) => {
+        // Stop browsers from guessing another content type (e.g. HTML) and
+        // running an uploaded file as a page on this domain.
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+    }
+}));
 
 // ============================================
 // ✅ MONGODB — Cached Connection

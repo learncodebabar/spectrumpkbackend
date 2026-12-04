@@ -1,4 +1,5 @@
 // backend/middleware/subUserAuth.js
+import { getJwtSecret } from '../utils/jwtSecret.js';
 import jwt from 'jsonwebtoken';
 import SubUser from '../models/SubUser.js';
 
@@ -13,7 +14,7 @@ export const protectSubUser = async (req, res, next) => {
             token = req.headers.authorization.split(' ')[1];
             const decoded = jwt.verify(
                 token,
-                process.env.JWT_SECRET || 'your_jwt_secret_key_here'
+                getJwtSecret()
             );
 
             const user = await SubUser.findById(decoded.id).select('-password');
@@ -50,17 +51,41 @@ export const protectSubUser = async (req, res, next) => {
 // ============================================
 // PERMISSION CHECK
 // ============================================
-export const checkPermission = (pageKey) => {
-    return (req, res, next) => {
-        // Super admin (from Admin model) always has access
-        if (req.admin?.role === 'super_admin') return next();
+// Sub-users are the only accounts with limited access. The main admin
+// (Admin model) has no "sub_admin" role and passes every check.
+const isSubUser = (req) => req.admin?.role === 'sub_admin';
 
-        const perms = req.admin?.permissions || [];
-        if (perms.includes(pageKey)) return next();
+/**
+ * Allows the main admin, or a sub-user holding at least one of the given
+ * page keys. Use after `protect`.
+ */
+export const checkPermission = (...pageKeys) => {
+    return (req, res, next) => {
+        if (!req.admin) {
+            return res.status(401).json({ success: false, message: 'Not authorized' });
+        }
+        if (!isSubUser(req)) return next();
+
+        const perms = req.admin.permissions || [];
+        if (pageKeys.some(k => perms.includes(k))) return next();
 
         return res.status(403).json({
             success: false,
-            message: `Access denied. You don't have permission for "${pageKey}"`
+            message: `Access denied. You don't have permission for "${pageKeys[0]}"`
         });
     };
+};
+
+/** Main admin only: sub-users are refused whatever their permissions. Use after `protect`. */
+export const requireMainAdmin = (req, res, next) => {
+    if (!req.admin) {
+        return res.status(401).json({ success: false, message: 'Not authorized' });
+    }
+    if (isSubUser(req)) {
+        return res.status(403).json({
+            success: false,
+            message: 'Access denied. Only the main admin can do this.'
+        });
+    }
+    next();
 };

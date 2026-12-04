@@ -6,6 +6,7 @@ import {
     getPublicContactSettings
 } from '../controllers/contactSettingsController.js';
 import { protect } from '../middleware/auth.js';
+import { checkPermission, requireMainAdmin } from '../middleware/subUserAuth.js';
 
 const router = express.Router();
 
@@ -17,7 +18,7 @@ router.get('/contact-settings/public', getPublicContactSettings);
 // ============================================
 // ADMIN ROUTES
 // ============================================
-router.get('/admin/contact-settings', protect, getContactSettings);
-router.put('/admin/contact-settings', protect, updateContactSettings);
+router.get('/admin/contact-settings', protect, checkPermission('contact-settings'), getContactSettings);
+router.put('/admin/contact-settings', protect, checkPermission('contact-settings'), updateContactSettings);
 
 export default router;

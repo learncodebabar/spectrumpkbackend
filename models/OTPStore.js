@@ -18,12 +18,14 @@ const otpStoreSchema = new mongoose.Schema({
     },
     otp: {
         type: String,
-        required: true
+        default: null
     },
     otpExpiry: {
         type: Date,
-        required: true
+        default: null
     },
+    otpAttempts: { type: Number, default: 0 },   // wrong guesses on the current code
+    otpSentAt: { type: Date, default: null },     // for the resend cooldown
     createdAt: {
         type: Date,
         default: Date.now,

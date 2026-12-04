@@ -68,13 +68,15 @@ router.post('/certificate/request-renewal', protectAgent, requestRenewal);
 router.get('/profile', protectAgent, getProfile);
 
 // ⭐ Update Profile (with file uploads)
+// Auth runs before the upload so anonymous requests can't send files.
+// The controller always updates the logged-in agent, whatever :id says.
 router.put(
     '/:id',
+    protectAgent,
     upload.fields([
         { name: 'idFile', maxCount: 1 },
         { name: 'profileImage', maxCount: 1 }
     ]),
-    protectAgent,
     updateProfile
 );
 

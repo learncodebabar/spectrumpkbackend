@@ -6,6 +6,7 @@ import Payment from '../models/Payment.js';
 import University from '../models/University.js';
 import Program from '../models/Program.js';
 import { protect as adminProtect } from '../middleware/auth.js';
+import { checkPermission, requireMainAdmin } from '../middleware/subUserAuth.js';
 
 const router = express.Router();
 
@@ -14,7 +15,7 @@ const router = express.Router();
 // @route   GET /api/admin/dashboard/stats
 // @access  Private (Admin)
 // ============================================
-router.get('/stats', adminProtect, async (req, res) => {
+router.get('/stats', adminProtect, checkPermission('dashboard'), async (req, res) => {
     try {
         console.log('📊 GET DASHBOARD STATS');
 

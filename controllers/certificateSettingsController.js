@@ -1,5 +1,6 @@
 // backend/controllers/certificateSettingsController.js
 import CertificateSettings from '../models/CertificateSettings.js';
+import { safeFileName } from '../utils/safeUpload.js';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -122,7 +123,7 @@ export const updateSettings = async (req, res) => {
             if (!fs.existsSync(uploadDir)) {
                 fs.mkdirSync(uploadDir, { recursive: true });
             }
-            const fileName = `logo_${Date.now()}_${file.originalname}`;
+            const fileName = safeFileName('logo', file);
             fs.writeFileSync(path.join(uploadDir, fileName), file.buffer);
 
             settings.logo = `/uploads/certificate/${fileName}`;
@@ -150,7 +151,7 @@ export const updateSettings = async (req, res) => {
             if (!fs.existsSync(uploadDir)) {
                 fs.mkdirSync(uploadDir, { recursive: true });
             }
-            const fileName = `signature_${Date.now()}_${file.originalname}`;
+            const fileName = safeFileName('signature', file);
             fs.writeFileSync(path.join(uploadDir, fileName), file.buffer);
 
             settings.signatureImage = `/uploads/certificate/${fileName}`;

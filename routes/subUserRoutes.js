@@ -10,7 +10,7 @@ import {
     getAvailablePages
 } from '../controllers/subUserController.js';
 import { protect } from '../middleware/auth.js';           // Admin auth
-import { protectSubUser } from '../middleware/subUserAuth.js';  // Sub-user auth
+import { protectSubUser, requireMainAdmin } from '../middleware/subUserAuth.js';  // Sub-user auth
 
 const router = express.Router();
 
@@ -23,10 +23,10 @@ router.get('/admin/available-pages', getAvailablePages);
 // ============================================
 // ADMIN PROTECTED — manage sub-users
 // ============================================
-router.post('/admin/sub-users', protect, createSubUser);
-router.get('/admin/sub-users', protect, getAllSubUsers);
-router.get('/admin/sub-users/:id', protect, getSubUserById);
-router.put('/admin/sub-users/:id', protect, updateSubUser);
-router.delete('/admin/sub-users/:id', protect, deleteSubUser);
+router.post('/admin/sub-users', protect, requireMainAdmin, createSubUser);
+router.get('/admin/sub-users', protect, requireMainAdmin, getAllSubUsers);
+router.get('/admin/sub-users/:id', protect, requireMainAdmin, getSubUserById);
+router.put('/admin/sub-users/:id', protect, requireMainAdmin, updateSubUser);
+router.delete('/admin/sub-users/:id', protect, requireMainAdmin, deleteSubUser);
 
 export default router;

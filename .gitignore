@@ -22,3 +22,9 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Secrets and user uploads
+.env
+.env.*
+!.env.example
+uploads/

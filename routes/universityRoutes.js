@@ -10,6 +10,7 @@ import {
     toggleVerifiedStatus
 } from '../controllers/universityController.js';
 import { protect } from '../middleware/auth.js';
+import { checkPermission, requireMainAdmin } from '../middleware/subUserAuth.js';
 
 const router = express.Router();
 
@@ -33,24 +34,24 @@ const upload = multer({
 // ============================================
 
 // Create university with logo upload
-router.post('/', protect, upload.single('logo'), createUniversity);
+router.post('/', protect, checkPermission('universities'), upload.single('logo'), createUniversity);
 
 // Get all universities
-router.get('/', protect, getAllUniversities);
+router.get('/', protect, checkPermission('universities', 'programs', 'applications'), getAllUniversities);
 
 // Get university by ID
-router.get('/:id', protect, getUniversityById);
+router.get('/:id', protect, checkPermission('universities', 'programs', 'applications'), getUniversityById);
 
 // Update university
-router.put('/:id', protect, upload.single('logo'), updateUniversity);
+router.put('/:id', protect, checkPermission('universities'), upload.single('logo'), updateUniversity);
 
 // Delete university
-router.delete('/:id', protect, deleteUniversity);
+router.delete('/:id', protect, checkPermission('universities'), deleteUniversity);
 
 // Toggle active status
-router.put('/:id/toggle-active', protect, toggleActiveStatus);
+router.put('/:id/toggle-active', protect, checkPermission('universities'), toggleActiveStatus);
 
 // Toggle verified status
-router.put('/:id/toggle-verified', protect, toggleVerifiedStatus);
+router.put('/:id/toggle-verified', protect, checkPermission('universities'), toggleVerifiedStatus);
 
 export default router;

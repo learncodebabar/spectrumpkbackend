@@ -1,8 +1,11 @@
 // backend/controllers/authController.js
+import { getJwtSecret } from '../utils/jwtSecret.js';
 import jwt from 'jsonwebtoken';
 import Admin from '../models/Admin.js';
 import Agent from '../models/Agent.js';
 import SubUser from '../models/SubUser.js';
+import { generateOTP, setOTP, otpCooldownRemaining } from '../utils/otpGenerator.js';
+import { sendOTPEmail } from '../services/emailService.js';
 
 // ============================================
 // UNIFIED LOGIN — Auto-detect role by email
@@ -40,29 +43,39 @@ export const unifiedLogin = async (req, res) => {
                 });
             }
 
-            const token = jwt.sign(
-                {
-                    id: admin._id,
-                    email: admin.email,
-                    name: admin.name,
-                    role: admin.role || 'admin'
-                },
-                process.env.JWT_SECRET || "your_jwt_secret_key_here",
-                { expiresIn: "7d" }
-            );
+            if (!admin.isVerified) {
+                return res.status(401).json({
+                    success: false,
+                    message: "Account not verified. Please verify your email first."
+                });
+            }
+
+            // The admin must also confirm an emailed code (same as /admin/signin).
+            // No token is issued here; the client finishes at /admin/verify-login-otp.
+            const waitSec = otpCooldownRemaining(admin);
+            if (waitSec > 0) {
+                return res.status(429).json({
+                    success: false,
+                    message: `Please wait ${waitSec} seconds before requesting another code.`
+                });
+            }
+
+            const otp = generateOTP();
+            setOTP(admin, otp, 2 * 60 * 1000);
+            await admin.save();
+
+            try {
+                await sendOTPEmail(admin.email, otp, 'signin');
+            } catch (emailError) {
+                console.log("⚠️ Email error:", emailError.message);
+            }
 
             return res.json({
                 success: true,
-                message: "Login successful",
+                requiresOtp: true,
+                message: "Verification code sent to your email",
                 role: 'admin',
-                redirect: '/admin/dashboard',
-                token,
-                user: {
-                    id: admin._id,
-                    name: admin.name,
-                    email: admin.email,
-                    role: admin.role || 'admin'
-                }
+                email: admin.email
             });
         }
 
@@ -100,7 +113,7 @@ export const unifiedLogin = async (req, res) => {
                     name: subUser.name,
                     role: 'sub_admin'
                 },
-                process.env.JWT_SECRET || "your_jwt_secret_key_here",
+                getJwtSecret(),
                 { expiresIn: "7d" }
             );
 
@@ -176,7 +189,7 @@ export const unifiedLogin = async (req, res) => {
                     name: agent.name,
                     role: 'agent'
                 },
-                process.env.JWT_SECRET || "your_jwt_secret_key_here",
+                getJwtSecret(),
                 { expiresIn: "7d" }
             );
 

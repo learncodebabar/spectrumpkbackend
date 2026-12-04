@@ -1,4 +1,5 @@
 // backend/middleware/auth.js
+import { getJwtSecret } from '../utils/jwtSecret.js';
 import jwt from "jsonwebtoken";
 import Admin from "../models/Admin.js";
 import Agent from "../models/Agent.js";
@@ -16,7 +17,7 @@ export const protect = async (req, res, next) => {
 
             const decoded = jwt.verify(
                 token,
-                process.env.JWT_SECRET || "your_jwt_secret_key_here"
+                getJwtSecret()
             );
 
             // ⭐ Try ADMIN first
@@ -94,7 +95,7 @@ export const protectAgent = async (req, res, next) => {
 
             const decoded = jwt.verify(
                 token,
-                process.env.JWT_SECRET || "your_jwt_secret_key_here"
+                getJwtSecret()
             );
 
             const agent = await Agent.findById(decoded.id)
@@ -166,7 +167,7 @@ export const authenticateToken = (req, res, next) => {
     try {
         const decoded = jwt.verify(
             token,
-            process.env.JWT_SECRET || "your_jwt_secret_key_here"
+            getJwtSecret()
         );
         req.admin = decoded;
         next();
@@ -255,7 +256,7 @@ export const authenticate = async (req, res, next) => {
             token = req.headers.authorization.split(' ')[1];
             const decoded = jwt.verify(
                 token,
-                process.env.JWT_SECRET || "your_jwt_secret_key_here"
+                getJwtSecret()
             );
 
             // Check if user is admin

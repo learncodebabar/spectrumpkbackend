@@ -1,9 +1,10 @@
 // backend/controllers/agentController.js
+import { getJwtSecret } from '../utils/jwtSecret.js';
 import Agent from "../models/Agent.js";
 import AgentOTPStore from "../models/AgentOTPStore.js";
 import Admin from "../models/Admin.js";
 import jwt from "jsonwebtoken";
-import { generateOTP, isOTPExpired } from "../utils/otpGenerator.js";
+import { generateOTP, setOTP, checkOTP, otpCooldownRemaining } from "../utils/otpGenerator.js";
 import {
     sendOTPEmail,
     sendPasswordResetOTPEmail,
@@ -11,6 +12,7 @@ import {
     sendRejectionEmail,
     sendPendingEmail
 } from "../services/emailService.js";
+import { safeFileName } from '../utils/safeUpload.js';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -41,7 +43,7 @@ const extractIdFileInfo = (req) => {
     }
 
     if (req.file) {
-        const fileName = `agent_${Date.now()}_${req.file.originalname}`;
+        const fileName = safeFileName('agent', req.file);
         const filePath = path.join(uploadDir, fileName);
         fs.writeFileSync(filePath, req.file.buffer);
 
@@ -51,7 +53,7 @@ const extractIdFileInfo = (req) => {
         idFileUrl = '';
     } else if (req.files && req.files.idFile && req.files.idFile[0]) {
         const file = req.files.idFile[0];
-        const fileName = `id_${Date.now()}_${file.originalname}`;
+        const fileName = safeFileName('id', file);
         const filePath = path.join(uploadDir, fileName);
         fs.writeFileSync(filePath, file.buffer);
 
@@ -87,7 +89,7 @@ const extractSignatureInfo = (req) => {
 
     if (req.files && req.files.signature && req.files.signature[0]) {
         const file = req.files.signature[0];
-        const fileName = `sig_${Date.now()}_${file.originalname}`;
+        const fileName = safeFileName('sig', file);
         const filePath = path.join(uploadDir, fileName);
         fs.writeFileSync(filePath, file.buffer);
 
@@ -201,6 +203,15 @@ export const signUp = async (req, res) => {
             });
         }
 
+        const pending = await AgentOTPStore.findOne({ email: email.toLowerCase() });
+        const waitSec = otpCooldownRemaining(pending);
+        if (waitSec > 0) {
+            return res.status(429).json({
+                success: false,
+                message: `Please wait ${waitSec} seconds before requesting another code.`
+            });
+        }
+
         const { idFile, idFilePublicId, idFileUrl, idFileSource } = extractIdFileInfo(req);
         const { signature, signaturePublicId, signatureUrl, signatureSource } = extractSignatureInfo(req);
 
@@ -261,13 +272,14 @@ export const signUp = async (req, res) => {
                 skills: parsedSkills,
                 bio: bio || '',
                 otp: otp,
-                otpExpiry: otpExpiry
+                otpExpiry: otpExpiry,
+                otpAttempts: 0,
+                otpSentAt: new Date()
             },
             { upsert: true, new: true }
         );
 
         console.log("✅ Agent data saved in OTPStore");
-        console.log("🔑 OTP for testing:", otp);
 
         try {
             await sendOTPEmail(email, otp, 'agent_signup');
@@ -279,8 +291,7 @@ export const signUp = async (req, res) => {
         res.status(201).json({
             success: true,
             message: "Verification code sent to your email",
-            email: email,
-            otp: otp
+            email: email
         });
 
     } catch (error) {
@@ -320,18 +331,9 @@ export const verifyOTP = async (req, res) => {
             });
         }
 
-        if (String(tempData.otp).trim() !== String(otp).trim()) {
-            return res.status(400).json({
-                success: false,
-                message: "Invalid OTP"
-            });
-        }
-
-        if (new Date() > new Date(tempData.otpExpiry)) {
-            return res.status(400).json({
-                success: false,
-                message: "OTP has expired. Please request a new one."
-            });
+        const check = await checkOTP(tempData, otp);
+        if (!check.ok) {
+            return res.status(check.status).json({ success: false, message: check.message });
         }
 
         console.log("✅ OTP Matched! Saving agent...");
@@ -438,14 +440,17 @@ export const resendOTP = async (req, res) => {
             });
         }
 
+        const waitSec = otpCooldownRemaining(tempData);
+        if (waitSec > 0) {
+            return res.status(429).json({
+                success: false,
+                message: `Please wait ${waitSec} seconds before requesting another code.`
+            });
+        }
+
         const otp = generateOTP();
-        const otpExpiry = new Date(Date.now() + 2 * 60 * 1000);
-
-        tempData.otp = otp;
-        tempData.otpExpiry = otpExpiry;
+        setOTP(tempData, otp, 2 * 60 * 1000);
         await tempData.save();
-
-        console.log("✅ New OTP generated:", otp);
 
         try {
             await sendOTPEmail(email, otp, 'agent_signup');
@@ -455,8 +460,7 @@ export const resendOTP = async (req, res) => {
 
         res.json({
             success: true,
-            message: "New verification code sent to your email",
-            otp: otp
+            message: "New verification code sent to your email"
         });
 
     } catch (error) {
@@ -541,7 +545,7 @@ export const login = async (req, res) => {
                 name: agent.name,
                 role: 'agent'
             },
-            process.env.JWT_SECRET || "your_jwt_secret_key_here",
+            getJwtSecret(),
             { expiresIn: "7d" }
         );
 
@@ -606,7 +610,9 @@ export const getProfile = async (req, res) => {
 // ============================================
 export const updateProfile = async (req, res) => {
     try {
-        const { id } = req.params;
+        // Always act on the logged-in agent; ignore the id in the URL so
+        // one agent cannot edit another agent's profile.
+        const id = req.agent._id;
         const updateData = req.body;
 
         const agent = await Agent.findById(id);
@@ -656,7 +662,7 @@ export const updateProfile = async (req, res) => {
                 fs.mkdirSync(uploadDir, { recursive: true });
             }
 
-            const fileName = `profile_${Date.now()}_${file.originalname}`;
+            const fileName = safeFileName('profile', file);
             const filePath = path.join(uploadDir, fileName);
             fs.writeFileSync(filePath, file.buffer);
 
@@ -701,7 +707,8 @@ export const updateProfile = async (req, res) => {
 // ============================================
 export const changePassword = async (req, res) => {
     try {
-        const { id } = req.params;
+        // Always the logged-in agent, never the id in the URL.
+        const id = req.agent._id;
         const { currentPassword, newPassword, confirmNewPassword } = req.body;
 
         if (!currentPassword || !newPassword || !confirmNewPassword) {
@@ -1376,13 +1383,16 @@ export const forgotPassword = async (req, res) => {
             });
         }
 
+        const waitSec = otpCooldownRemaining(agent);
+        if (waitSec > 0) {
+            return res.status(429).json({
+                success: false,
+                message: `Please wait ${waitSec} seconds before requesting another code.`
+            });
+        }
+
         const otp = generateOTP();
-        const otpExpiry = new Date(Date.now() + 10 * 60 * 1000);
-
-        console.log("🔑 Generated OTP:", otp);
-
-        agent.otp = otp;
-        agent.otpExpiry = otpExpiry;
+        setOTP(agent, otp, 10 * 60 * 1000);
         await agent.save();
 
         try {
@@ -1416,7 +1426,7 @@ export const verifyResetOTP = async (req, res) => {
         const { email, otp } = req.body;
 
         console.log("🔐 AGENT VERIFY RESET OTP");
-        console.log("📧 Email:", email, "| 🔑 OTP:", otp);
+        console.log("📧 Email:", email);
 
         if (!email || !otp) {
             return res.status(400).json({
@@ -1434,28 +1444,9 @@ export const verifyResetOTP = async (req, res) => {
             });
         }
 
-        const receivedOtp = String(otp).trim();
-        const storedOtp = agent.otp ? String(agent.otp).trim() : '';
-
-        if (!storedOtp) {
-            return res.status(400).json({
-                success: false,
-                message: "No OTP found. Please request a new one."
-            });
-        }
-
-        if (receivedOtp !== storedOtp) {
-            return res.status(400).json({
-                success: false,
-                message: "Invalid OTP"
-            });
-        }
-
-        if (isOTPExpired(agent.otpExpiry)) {
-            return res.status(400).json({
-                success: false,
-                message: "OTP has expired. Please request a new one."
-            });
+        const check = await checkOTP(agent, otp);
+        if (!check.ok) {
+            return res.status(check.status).json({ success: false, message: check.message });
         }
 
         res.json({
@@ -1513,26 +1504,15 @@ export const resetPassword = async (req, res) => {
             });
         }
 
-        const receivedOtp = String(otp).trim();
-        const storedOtp = agent.otp ? String(agent.otp).trim() : '';
-
-        if (!storedOtp || receivedOtp !== storedOtp) {
-            return res.status(400).json({
-                success: false,
-                message: "Invalid OTP. Please verify again."
-            });
-        }
-
-        if (isOTPExpired(agent.otpExpiry)) {
-            return res.status(400).json({
-                success: false,
-                message: "OTP has expired. Please request a new one."
-            });
+        const check = await checkOTP(agent, otp);
+        if (!check.ok) {
+            return res.status(check.status).json({ success: false, message: check.message });
         }
 
         agent.password = newPassword;
         agent.otp = null;
         agent.otpExpiry = null;
+        agent.otpAttempts = 0;
         agent.resetToken = null;
         agent.resetTokenExpiry = null;
         await agent.save();

@@ -1,4 +1,5 @@
 // backend/routes/programRoutes.js
+import { getJwtSecret } from '../utils/jwtSecret.js';
 import express from 'express';
 import multer from 'multer';
 import jwt from 'jsonwebtoken';
@@ -13,6 +14,7 @@ import {
     getProgramsByUniversity
 } from '../controllers/programController.js';
 import { protect } from '../middleware/auth.js';
+import { checkPermission, requireMainAdmin } from '../middleware/subUserAuth.js';
 import Agent from '../models/Agent.js';
 import Admin from '../models/Admin.js';
 
@@ -49,7 +51,7 @@ const agentOrAdmin = async (req, res, next) => {
     try {
         const decoded = jwt.verify(
             token,
-            process.env.JWT_SECRET || "your_jwt_secret_key_here"
+            getJwtSecret()
         );
 
         // Try Agent first
@@ -104,14 +106,14 @@ router.get('/university/:universityId', agentOrAdmin, getProgramsByUniversity);
 // ============================================
 // ADMIN ROUTES
 // ============================================
-router.post('/', protect, upload.single('banner'), createProgram);
-router.get('/', protect, getAllPrograms);
-router.get('/:id', protect, getProgramById);
-router.put('/:id', protect, upload.single('banner'), updateProgram);
-router.delete('/:id', protect, deleteProgram);
+router.post('/', protect, checkPermission('programs'), upload.single('banner'), createProgram);
+router.get('/', protect, checkPermission('programs', 'universities', 'applications'), getAllPrograms);
+router.get('/:id', protect, checkPermission('programs', 'universities', 'applications'), getProgramById);
+router.put('/:id', protect, checkPermission('programs'), upload.single('banner'), updateProgram);
+router.delete('/:id', protect, checkPermission('programs'), deleteProgram);
 
 // Toggle routes
-router.put('/:id/toggle-active', protect, toggleActive);
-router.put('/:id/toggle-featured', protect, toggleFeatured);
+router.put('/:id/toggle-active', protect, checkPermission('programs'), toggleActive);
+router.put('/:id/toggle-featured', protect, checkPermission('programs'), toggleFeatured);
 
 export default router;

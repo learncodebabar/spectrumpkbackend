@@ -7,6 +7,7 @@ import {
     getPublicSettings
 } from '../controllers/certificateSettingsController.js';
 import { protect } from '../middleware/auth.js';   // ⭐ protect = admin auth
+import { checkPermission, requireMainAdmin } from '../middleware/subUserAuth.js';
 // ↑ tumhare auth.js mein 'protect' admin ke liye hai, 'protectAgent' agent ke liye
 
 const router = express.Router();
@@ -30,10 +31,11 @@ router.get('/certificate-settings/public', getPublicSettings);
 // ============================================
 // ADMIN ROUTES
 // ============================================
-router.get('/admin/certificate-settings', protect, getSettings);
+router.get('/admin/certificate-settings', protect, checkPermission('certificate-settings'), getSettings);
 router.put(
     '/admin/certificate-settings',
     protect,
+    checkPermission('certificate-settings'),
     upload.fields([
         { name: 'logo', maxCount: 1 },
         { name: 'signatureImage', maxCount: 1 }

@@ -2,6 +2,7 @@
 import multer from 'multer';
 import path from 'path';
 import fs from 'fs';
+import { randomFileName } from '../utils/safeUpload.js';
 import { fileURLToPath } from 'url';
 
 // ✅ __dirname setup for ES Modules
@@ -27,12 +28,13 @@ const storage = multer.diskStorage({
         cb(null, uploadDir);
     },
     filename: (req, file, cb) => {
-        const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1E9);
-        const ext = path.extname(file.originalname);
-        const name = path.basename(file.originalname, ext)
-            .replace(/[^a-z0-9]/gi, '_')
-            .toLowerCase();
-        cb(null, `${name}-${uniqueSuffix}${ext}`);
+        // Random name + extension from the file type (never the user's file name),
+        // so files can't be guessed or saved as .html and run in the browser.
+        try {
+            cb(null, randomFileName('doc', file.mimetype));
+        } catch (err) {
+            cb(err);
+        }
     }
 });
 
